@@ -14,6 +14,9 @@ const COLUMNS = [
   { header: "QTY", width: 10 },
 ];
 const ROW_HEIGHT = 42; // points, like the original sheet
+// A block is at least this tall so a one- or two-SKU block still gets a
+// readable picture (rows stretch to fill it)
+const MIN_BLOCK_HEIGHT = 126;
 const MONEY = '_("$"* #,##0.00_);_("$"* (#,##0.00);_("$"* "-"??_);_(@_)';
 
 // Load an image into a PNG buffer for Excel (also normalizes WEBP etc.).
@@ -57,11 +60,12 @@ export async function exportLinesheet(name, blocks) {
   for (let b = 0; b < blocks.length; b++) {
     const block = blocks[b];
     const firstRow = ws.rowCount + 1;
+    const rowHeight = Math.max(ROW_HEIGHT, MIN_BLOCK_HEIGHT / Math.max(block.items.length, 1));
     for (const item of block.items) {
       // Number-only SKUs and pack counts go in as numbers (no "stored as text" flags)
       const asNumber = (v) => (v != null && /^\d+$/.test(String(v)) ? Number(v) : v ?? "");
       const row = ws.addRow([null, asNumber(item.sku), item.upc || "", (item.color || "").toUpperCase(), item.brand || "", asNumber(item.ct), item.price ?? null, item.qty ?? null]);
-      row.height = ROW_HEIGHT;
+      row.height = rowHeight;
       row.font = { name: "Arial", size: 11 };
       row.alignment = { vertical: "middle", horizontal: "center" };
       row.getCell(7).numFmt = MONEY;
@@ -76,12 +80,12 @@ export async function exportLinesheet(name, blocks) {
         const id = wb.addImage({ base64: img.base64, extension: "png" });
         // Fit inside the block's image cell, keeping proportions
         const boxW = COLUMNS[0].width * 7 + 5;
-        const boxH = (lastRow - firstRow + 1) * ROW_HEIGHT * (96 / 72);
+        const boxH = (lastRow - firstRow + 1) * rowHeight * (96 / 72);
         const scale = Math.min((boxW - 8) / img.width, (boxH - 8) / img.height);
         const w = img.width * scale;
         const h = img.height * scale;
         ws.addImage(id, {
-          tl: { col: (boxW - w) / 2 / boxW, row: firstRow - 1 + ((boxH - h) / 2) / (ROW_HEIGHT * (96 / 72)) },
+          tl: { col: (boxW - w) / 2 / boxW, row: firstRow - 1 + ((boxH - h) / 2) / (rowHeight * (96 / 72)) },
           ext: { width: w, height: h },
           editAs: "oneCell",
         });
