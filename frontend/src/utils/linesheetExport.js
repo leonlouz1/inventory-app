@@ -1,5 +1,5 @@
 // Linesheet export in the buyer-facing layout:
-//   Image | SKU | UPC | COLOR | CT | PRICE | QTY
+//   Image | SKU | UPC | COLOR | BRAND | CT | PRICE | QTY
 // One block per product family: its image spans the block's rows, and a blank
 // row separates blocks. No costs or margins are included.
 
@@ -8,6 +8,7 @@ const COLUMNS = [
   { header: "SKU", width: 10 },
   { header: "UPC", width: 17 },
   { header: "COLOR", width: 14 },
+  { header: "BRAND", width: 18 },
   { header: "CT", width: 7 },
   { header: "PRICE", width: 11 },
   { header: "QTY", width: 10 },
@@ -36,7 +37,7 @@ export async function loadImage(url) {
   }
 }
 
-// blocks: [{ imageUrl, items: [{ sku, upc, color, ct, price, qty }] }]
+// blocks: [{ imageUrl, items: [{ sku, upc, color, brand, ct, price, qty }] }]
 // Returns how many block images couldn't be included.
 export async function exportLinesheet(name, blocks) {
   const { default: ExcelJS } = await import("exceljs");
@@ -59,12 +60,12 @@ export async function exportLinesheet(name, blocks) {
     for (const item of block.items) {
       // Number-only SKUs and pack counts go in as numbers (no "stored as text" flags)
       const asNumber = (v) => (v != null && /^\d+$/.test(String(v)) ? Number(v) : v ?? "");
-      const row = ws.addRow([null, asNumber(item.sku), item.upc || "", (item.color || "").toUpperCase(), asNumber(item.ct), item.price ?? null, item.qty ?? null]);
+      const row = ws.addRow([null, asNumber(item.sku), item.upc || "", (item.color || "").toUpperCase(), item.brand || "", asNumber(item.ct), item.price ?? null, item.qty ?? null]);
       row.height = ROW_HEIGHT;
       row.font = { name: "Arial", size: 11 };
       row.alignment = { vertical: "middle", horizontal: "center" };
-      row.getCell(6).numFmt = MONEY;
-      row.getCell(7).numFmt = "#,##0";
+      row.getCell(7).numFmt = MONEY;
+      row.getCell(8).numFmt = "#,##0";
     }
     const lastRow = ws.rowCount;
     if (lastRow > firstRow) ws.mergeCells(firstRow, 1, lastRow, 1);

@@ -218,7 +218,7 @@ export default function LinesheetPage() {
         imageUrl: b.items.map((i) => productById.get(i.productId)?.imageUrl).find(Boolean) || null,
         items: b.items.map((i) => {
           const p = productById.get(i.productId);
-          return { sku: p?.sku, upc: p?.upc, color: p?.color, ct: p?.packSize, price: i.price, qty: i.qty };
+          return { sku: p?.sku, upc: p?.upc, color: p?.color, brand: p?.brand, ct: p?.packSize, price: i.price, qty: i.qty };
         }),
       })));
       if (missing) message.warning(`${missing} image${missing === 1 ? "" : "s"} couldn't be loaded and were left out`);
@@ -279,7 +279,7 @@ export default function LinesheetPage() {
           </span>
         </Space>
         <Typography.Paragraph type="secondary" style={{ margin: "8px 0 0", fontSize: 12 }}>
-          Cost and margin are only shown to you. The exported Excel has Image, SKU, UPC, Color, CT, Price and QTY.
+          Cost and margin are only shown to you. The exported Excel has Image, SKU, UPC, Color, Brand, CT, Price and QTY.
         </Typography.Paragraph>
       </Card>
 
