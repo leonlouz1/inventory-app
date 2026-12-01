@@ -1,5 +1,5 @@
 const hangers = require("../data/storageHangers.json");
-const { otherProductName } = require("./upc");
+const { otherProductName, isTravelRange } = require("./upc");
 const { createUpcProduct } = require("./upcProducts");
 
 const STORAGE_RANGE = { code: "23", name: "Storage & Organization" };
@@ -40,13 +40,16 @@ async function seedStorageHangers(prisma) {
 }
 
 // One-time, when UPC groups are introduced: numbers with the same name, pack
-// size and brand (one product in several colors) become a group, named like
+// size, brand and (for Travel) style (one product in several colors) become a group, named like
 // "Plastic Hanger 10 Pack". Single numbers stay ungrouped.
 async function groupExistingUpcNumbers(prisma) {
   const named = await prisma.upcAssignment.findMany({ where: { name: { not: null } }, orderBy: { sku: "asc" } });
   const families = new Map();
   for (const a of named) {
-    const key = `${a.name}|${a.packSize ?? ""}|${a.brand ?? ""}`;
+    // Travel numbers (BB SS C) also split by style, so two styles that share a
+    // name don't end up as one family
+    const style = isTravelRange(a.sku.slice(0, 2)) ? a.sku.slice(0, 4) : "";
+    const key = `${a.name}|${a.packSize ?? ""}|${a.brand ?? ""}|${style}`;
     if (!families.has(key)) families.set(key, []);
     families.get(key).push(a);
   }

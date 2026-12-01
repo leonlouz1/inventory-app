@@ -65,6 +65,7 @@ router.get(
         id: i.id,
         productId: i.productId,
         block: i.block,
+        blockName: i.blockName,
         sortOrder: i.sortOrder,
         price: money(i.price),
         qty: i.qty,
@@ -75,7 +76,7 @@ router.get(
 );
 
 // PUT /api/linesheets/:id — { name, customer, notes, destinationId, includeWarehouse,
-// items: [{ productId, block, price, qty, originId }] } — saves the whole sheet
+// items: [{ productId, block, blockName, price, qty, originId }] } — saves the whole sheet
 router.put(
   "/:id",
   asyncHandler(async (req, res) => {
@@ -105,6 +106,7 @@ router.put(
               linesheetId: id,
               productId: Number(item.productId),
               block: Number(item.block) || 0,
+              blockName: text(item.blockName)?.slice(0, 200) ?? null,
               sortOrder: i,
               price: item.price === "" || item.price == null ? null : Number(item.price),
               qty: item.qty === "" || item.qty == null ? null : Math.round(Number(item.qty)),
@@ -132,7 +134,7 @@ router.post(
         destinationId: source.destinationId,
         includeWarehouse: source.includeWarehouse,
         items: {
-          create: source.items.map(({ productId, block, sortOrder, price, qty, originId }) => ({ productId, block, sortOrder, price, qty, originId })),
+          create: source.items.map(({ productId, block, blockName, sortOrder, price, qty, originId }) => ({ productId, block, blockName, sortOrder, price, qty, originId })),
         },
       },
     });

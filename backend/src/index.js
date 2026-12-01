@@ -437,6 +437,7 @@ async function runStartupMigrations() {
 )`);
     await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "stock_movements_product_id_created_at_idx" ON "stock_movements"("product_id", "created_at")`);
     await prisma.$executeRawUnsafe(`ALTER TABLE "warehouses" ADD COLUMN IF NOT EXISTS "count_in_ats" BOOLEAN NOT NULL DEFAULT true`);
+    await prisma.$executeRawUnsafe(`ALTER TABLE "linesheet_items" ADD COLUMN IF NOT EXISTS "block_name" VARCHAR(200)`);
     await seedProductFields(prisma);
     await seedStorageHangers(prisma);
     if (!hadUpcGroups) await groupExistingUpcNumbers(prisma);

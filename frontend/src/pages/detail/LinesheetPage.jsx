@@ -13,6 +13,26 @@ import { exportLinesheet } from "../../utils/linesheetExport";
 import { uploadProductImage } from "../../utils/imageUpload";
 import MarginTag from "../../components/MarginTag";
 
+// Travel numbers are BB SS C (brand, style, color): two numbers with different
+// styles are different products, even when they share a UPC group
+const styleKey = (sku) => (/^(2[4-9])\d{3}$/.test(sku || "") ? sku.slice(0, 4) : "");
+
+// Product name without its color at the end, e.g. "High Neck Pillow Navy" -> "High Neck Pillow"
+function familyName(p) {
+  if (!p) return null;
+  const name = p.name || "";
+  const color = (p.color || "").trim();
+  if (color && name.toLowerCase().endsWith(` ${color.toLowerCase()}`)) return name.slice(0, -color.length - 1);
+  return name;
+}
+
+// Renumber blocks 0, 1, 2… keeping their order (lets a new block sit at 2.5)
+function renumber(list) {
+  const order = [...new Set(list.map((i) => i.block))].sort((a, b) => a - b);
+  const index = new Map(order.map((b, i) => [b, i]));
+  return list.map((i) => ({ ...i, block: index.get(i.block) }));
+}
+
 // Edit one linesheet: blocks of products (one image and QTY per block), the
 // price for each SKU, and — for you only — landed cost and margin per line.
 export default function LinesheetPage() {
@@ -27,12 +47,14 @@ export default function LinesheetPage() {
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [adding, setAdding] = useState([]);
+  const [selected, setSelected] = useState([]); // keys of SKUs ticked to move
 
   const load = useCallback(async () => {
     try {
       const [s, p, r] = await Promise.all([linesheetsApi.get(id), costsApi.products(), costsApi.rates()]);
       setSheet(s);
       setItems(s.items.map((i) => ({ ...i, key: `${i.productId}-${i.id}` })));
+      setSelected([]);
       setProducts(p);
       setRates(r);
       setDirty(false);
@@ -97,24 +119,55 @@ export default function LinesheetPage() {
     const all = addOptions.flatMap((g) => g.options);
     const ids = [...new Set(adding.flatMap((v) => all.find((o) => o.value === v)?.ids || []))];
     if (!ids.length) return;
-    const nextBlock = items.length ? Math.max(...items.map((i) => i.block)) + 1 : 0;
-    change((prev) => [
-      ...prev,
-      ...ids.map((pid) => ({
-        key: `${pid}-new-${Math.random().toString(36).slice(2)}`,
-        productId: pid,
-        block: nextBlock,
-        price: productById.get(pid)?.wholesalePrice ?? null,
-        qty: null,
-        originId: null,
-      })),
-    ]);
+    // One block per add, but Travel numbers of different styles get their own block
+    const parts = new Map();
+    for (const pid of ids) {
+      const k = styleKey(productById.get(pid)?.sku);
+      if (!parts.has(k)) parts.set(k, []);
+      parts.get(k).push(pid);
+    }
+    const split = parts.size > 1;
+    let nextBlock = items.length ? Math.max(...items.map((i) => i.block)) + 1 : 0;
+    const added = [];
+    for (const pids of parts.values()) {
+      const blockName = split ? familyName(productById.get(pids[0])) : null;
+      for (const pid of pids) {
+        added.push({
+          key: `${pid}-new-${Math.random().toString(36).slice(2)}`,
+          productId: pid,
+          block: nextBlock,
+          blockName,
+          price: productById.get(pid)?.wholesalePrice ?? null,
+          qty: null,
+          originId: null,
+        });
+      }
+      nextBlock += 1;
+    }
+    change((prev) => [...prev, ...added]);
     setAdding([]);
   }
 
   const updateItem = (key, patch) => change((prev) => prev.map((i) => (i.key === key ? { ...i, ...patch } : i)));
   const updateBlock = (block, patch) => change((prev) => prev.map((i) => (i.block === block ? { ...i, ...patch } : i)));
   const removeBlock = (block) => change((prev) => prev.filter((i) => i.block !== block));
+  // Move the ticked SKUs of a block into a new block right after it
+  function splitToNewBlock(block, keys) {
+    const moving = new Set(keys);
+    const first = items.find((i) => moving.has(i.key));
+    const blockName = familyName(productById.get(first?.productId));
+    change((prev) => renumber(prev.map((i) => (moving.has(i.key) ? { ...i, block: block + 0.5, blockName, qty: null } : i))));
+    setSelected((prev) => prev.filter((k) => !moving.has(k)));
+  }
+  // Move SKUs into another block: they take that block's name and QTY
+  function moveToBlock(keys, target) {
+    const moving = new Set(keys);
+    const t = items.find((i) => i.block === target);
+    change((prev) => renumber(prev.map((i) => (moving.has(i.key) ? { ...i, block: target, blockName: t?.blockName ?? null, qty: t?.qty ?? null } : i))));
+    setSelected((prev) => prev.filter((k) => !moving.has(k)));
+  }
+  const mergeInto = (block, target) => moveToBlock(items.filter((i) => i.block === block).map((i) => i.key), target);
+
   function moveBlock(block, dir) {
     const order = blocks.map((b) => b.block);
     const idx = order.indexOf(block);
@@ -234,7 +287,7 @@ export default function LinesheetPage() {
         <Select
           mode="multiple"
           showSearch
-          placeholder="Add a UPC group or products (each add becomes one block)"
+          placeholder="Add a UPC group or products (each add becomes one block; tick SKUs in a block to split or move them)"
           value={adding}
           onChange={setAdding}
           options={addOptions}
@@ -249,6 +302,13 @@ export default function LinesheetPage() {
 
       {blocks.map((b, bi) => {
         const firstProduct = productById.get(b.items[0].productId);
+        const autoName = firstProduct?.upcGroup?.name || firstProduct?.name || "Block";
+        const blockName = b.items[0].blockName || autoName;
+        const blockKeys = new Set(b.items.map((i) => i.key));
+        const picked = selected.filter((k) => blockKeys.has(k));
+        const otherBlocks = blocks
+          .map((o, oi) => ({ value: o.block, label: `${oi + 1}. ${o.items[0].blockName || productById.get(o.items[0].productId)?.upcGroup?.name || productById.get(o.items[0].productId)?.name || "Block"}` }))
+          .filter((o) => o.value !== b.block);
         const imageUrl = b.items.map((i) => productById.get(i.productId)?.imageUrl).find(Boolean);
         const blockQty = b.items[0].qty;
         const units = lineCost(b.items[0])?.s.unitsPerContainer;
@@ -259,12 +319,30 @@ export default function LinesheetPage() {
             style={{ marginBottom: 12 }}
             title={
               <Space wrap>
-                <span>{firstProduct?.upcGroup?.name || firstProduct?.name || "Block"}</span>
+                <Typography.Text
+                  editable={{
+                    tooltip: "Rename this block",
+                    onChange: (v) => updateBlock(b.block, { blockName: v.trim() && v.trim() !== autoName ? v.trim() : null }),
+                  }}
+                  style={{ fontWeight: 600 }}
+                >
+                  {blockName}
+                </Typography.Text>
                 <Typography.Text type="secondary" style={{ fontWeight: 400 }}>{b.items.length} SKU{b.items.length === 1 ? "" : "s"}</Typography.Text>
               </Space>
             }
             extra={
               <Space>
+                {otherBlocks.length > 0 && (
+                  <Select
+                    size="small"
+                    placeholder="Merge into…"
+                    style={{ width: 200 }}
+                    popupMatchSelectWidth={false}
+                    options={otherBlocks}
+                    onChange={(target) => mergeInto(b.block, target)}
+                  />
+                )}
                 <Button size="small" type="text" icon={<ArrowUpOutlined />} disabled={bi === 0} onClick={() => moveBlock(b.block, -1)} />
                 <Button size="small" type="text" icon={<ArrowDownOutlined />} disabled={bi === blocks.length - 1} onClick={() => moveBlock(b.block, 1)} />
                 <Popconfirm title="Remove this block?" onConfirm={() => removeBlock(b.block)}>
@@ -292,10 +370,38 @@ export default function LinesheetPage() {
                 </div>
               </div>
               <div style={{ flex: 1, minWidth: 520 }}>
+                {picked.length > 0 && (
+                  <Space wrap style={{ marginBottom: 8, padding: "6px 10px", background: "#f0f5ff", borderRadius: 6, width: "100%" }}>
+                    <span>{picked.length} SKU{picked.length === 1 ? "" : "s"} ticked</span>
+                    <Button
+                      size="small"
+                      type="primary"
+                      disabled={picked.length === b.items.length}
+                      onClick={() => splitToNewBlock(b.block, picked)}
+                    >
+                      Split into a new block
+                    </Button>
+                    {otherBlocks.length > 0 && (
+                      <Select
+                        size="small"
+                        placeholder="Move to block…"
+                        style={{ width: 220 }}
+                        popupMatchSelectWidth={false}
+                        options={otherBlocks}
+                        onChange={(target) => moveToBlock(picked, target)}
+                      />
+                    )}
+                    <Button size="small" type="link" onClick={() => setSelected((prev) => prev.filter((k) => !blockKeys.has(k)))}>Clear</Button>
+                  </Space>
+                )}
                 <Table
                   size="small"
                   rowKey="key"
                   pagination={false}
+                  rowSelection={{
+                    selectedRowKeys: picked,
+                    onChange: (keys) => setSelected((prev) => [...prev.filter((k) => !blockKeys.has(k)), ...keys]),
+                  }}
                   dataSource={b.items}
                   scroll={{ x: "max-content" }}
                   columns={[
