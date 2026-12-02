@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { Table, Typography, Button, Input, Spin, message, Form, Modal, Image, Select } from "antd";
 import { DownloadOutlined, EditOutlined } from "@ant-design/icons";
 import { catalogApi } from "../api/catalog";
+import { productsApi } from "../api/inventory";
+import { downloadAtsLinesheet } from "../utils/atsLinesheet";
 import { downloadAvailableToSellReport } from "../utils/availableToSellReport";
 import ProductWindow from "../components/ProductWindow";
 import { useRole } from "../hooks/useRole";
@@ -14,6 +16,9 @@ export default function Catalog() {
   const [editing, setEditing] = useState(null);
   const [downloading, setDownloading] = useState(false);
   const [search, setSearch] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState([]);
+  const [brandFilter, setBrandFilter] = useState([]);
+  const [exporting, setExporting] = useState(false);
   const [reportModal, setReportModal] = useState(false);
   const [reportCategory, setReportCategory] = useState(null);
   const [reportBrand, setReportBrand] = useState(null);
@@ -48,9 +53,40 @@ export default function Catalog() {
     }
   }
 
-  const filtered = products.filter((p) =>
-    !search || p.sku.includes(search.toUpperCase()) || p.name.toLowerCase().includes(search.toLowerCase())
+  // Brand list only offers brands in the picked categories
+  const inCategories = products.filter((p) => !categoryFilter.length || categoryFilter.includes(p.category ?? null));
+  const brandOptions = [...new Set(inCategories.map((p) => p.brand).filter(Boolean))].sort();
+  function handleCategoryFilter(next) {
+    setCategoryFilter(next);
+    const left = new Set(products.filter((p) => !next.length || next.includes(p.category ?? null)).map((p) => p.brand ?? null));
+    setBrandFilter((picked) => picked.filter((b) => left.has(b)));
+  }
+
+  const filtered = inCategories.filter((p) =>
+    (!brandFilter.length || brandFilter.includes(p.brand ?? null)) &&
+    (!search || p.sku.includes(search.toUpperCase()) || p.name.toLowerCase().includes(search.toLowerCase()))
   );
+
+  // Catalog Export: every SKU shown right now (filters and search applied), one
+  // row and picture each, in the same layout as Products > Catalog Export
+  async function handleCatalogExport() {
+    if (!filtered.length) {
+      message.warning("No products in that selection");
+      return;
+    }
+    setExporting(true);
+    try {
+      const ids = new Set(filtered.map((p) => p.id));
+      const picked = (await productsApi.list()).filter((p) => ids.has(p.id));
+      const title = brandFilter.length === 1 && brandFilter[0] ? brandFilter[0] : "";
+      const { missingImages } = await downloadAtsLinesheet(picked, { title, catalog: true });
+      if (missingImages) message.warning(`${missingImages} picture${missingImages === 1 ? "" : "s"} couldn't be loaded and were left out`);
+    } catch (err) {
+      message.error(`Couldn't export: ${err.message}`);
+    } finally {
+      setExporting(false);
+    }
+  }
 
   const columns = [
     {
@@ -98,7 +134,27 @@ export default function Catalog() {
     <Spin spinning={loading}>
       <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 16 }}>
         <Typography.Title level={5} style={{ margin: 0 }}>Catalog</Typography.Title>
-        <div style={{ display: "flex", gap: 8 }}>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
+          <Select
+            mode="multiple"
+            allowClear
+            placeholder="All categories"
+            value={categoryFilter}
+            onChange={handleCategoryFilter}
+            options={[...categories.map((c) => ({ value: c, label: c })), { value: null, label: "(No category)" }]}
+            maxTagCount="responsive"
+            style={{ width: 220 }}
+          />
+          <Select
+            mode="multiple"
+            allowClear
+            placeholder="All brands"
+            value={brandFilter}
+            onChange={setBrandFilter}
+            options={[...brandOptions.map((b) => ({ value: b, label: b })), { value: null, label: "(No brand)" }]}
+            maxTagCount="responsive"
+            style={{ width: 220 }}
+          />
           <Input.Search
             placeholder="Search SKU or product"
             value={search}
@@ -106,6 +162,11 @@ export default function Catalog() {
             style={{ width: 240 }}
             allowClear
           />
+          {!isDesigner && (
+            <Button icon={<DownloadOutlined />} loading={exporting} onClick={handleCatalogExport}>
+              Catalog Export ({filtered.length})
+            </Button>
+          )}
           {!isDesigner && (
             <Button
               icon={<DownloadOutlined />}
