@@ -1,3 +1,5 @@
+import { picksText } from "./aisles";
+
 // Packing lists are built with ExcelJS (loaded on demand) because it can save
 // print settings: each sheet prints landscape, fit to one page wide, with the
 // column header row repeated on every page.
@@ -8,6 +10,7 @@ const COLUMNS = [
   { header: "Product", width: 34, wrap: true },
   { header: "Color", width: 12, wrap: true },
   { header: "Qty (Units)", width: 9, align: "right" },
+  { header: "Aisle", width: 16, wrap: true },
   { header: "Case Pack", width: 8, align: "right" },
   { header: "Cases", width: 8, align: "right" },
   { header: "Container #", width: 14, wrap: true },
@@ -24,6 +27,8 @@ function lineRow(line, poNumber) {
     line.productName,
     line.color || "",
     line.quantity,
+    // Where to pick it: "A3 60, A7 10"
+    picksText(line.picks),
     line.casePack || "",
     // Cases from each product's own case pack; blank when it isn't set
     line.casePack ? Math.round((line.quantity / line.casePack) * 100) / 100 : "",

@@ -16,6 +16,8 @@ export const productsApi = {
   bySku: (sku) => apiClient.get(`/products/by-sku/${encodeURIComponent(sku)}`),
   setShadowParent: (id, parentId) => apiClient.put(`/products/${id}/shadow-parent`, { parentId }),
   setShadows: (id, shadowIds) => apiClient.put(`/products/${id}/shadows`, { shadowIds }),
+  aisles: (id) => apiClient.get(`/products/${id}/aisles`),
+  moveAisle: (id, data) => apiClient.post(`/products/${id}/aisles/move`, data),
 };
 
 export const ordersApi = {
@@ -38,6 +40,8 @@ export const ordersApi = {
   updateShippedAt: (id, shippedAt) => apiClient.patch(`/orders/${id}/shipped-at`, { shippedAt }),
   updateLineCartonMarking: (orderId, lineId, cartonMarking) => apiClient.patch(`/orders/${orderId}/lines/${lineId}/carton-marking`, { cartonMarking }),
   assignWarehouse: (id, warehouseId) => apiClient.patch(`/orders/${id}/warehouse`, { warehouseId }),
+  pickOptions: (orderId, lineId) => apiClient.get(`/orders/${orderId}/lines/${lineId}/pick-options`),
+  savePicks: (orderId, lineId, picks) => apiClient.put(`/orders/${orderId}/lines/${lineId}/picks`, { picks }),
   nextNumber: () => apiClient.get("/orders/next-number"),
   assignShadows: (orderIds) => apiClient.post("/orders/assign-shadows", { orderIds }),
   split: (id, lines, shipDate) => apiClient.post(`/orders/${id}/split`, { lines, shipDate }),
@@ -57,6 +61,9 @@ export const warehousesApi = {
   update: (id, data) => apiClient.put(`/warehouses/${id}`, data),
   delete: (id) => apiClient.delete(`/warehouses/${id}`),
   transfer: (data) => apiClient.post("/warehouses/transfer", data),
+  addAisles: (id, names) => apiClient.post(`/warehouses/${id}/aisles`, { names }),
+  renameAisle: (id, aisleId, name) => apiClient.put(`/warehouses/${id}/aisles/${aisleId}`, { name }),
+  deleteAisle: (id, aisleId) => apiClient.delete(`/warehouses/${id}/aisles/${aisleId}`),
 };
 
 export const emailsApi = {

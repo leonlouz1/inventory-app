@@ -2,11 +2,12 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import dayjs from "dayjs";
 import { Alert, Button, Card, Descriptions, Modal, Space, Spin, Table, Tag, Typography, message } from "antd";
-import { ArrowLeftOutlined, FileExcelOutlined, FilePdfOutlined } from "@ant-design/icons";
+import { ArrowLeftOutlined, FileExcelOutlined, FilePdfOutlined, OrderedListOutlined } from "@ant-design/icons";
 import { ordersApi, shipmentsApi } from "../../api/inventory";
 import { ORDER_STATUS_COLORS, ORDER_STATUS_LABELS } from "../../constants/orderStatuses";
 import { downloadShipmentPackingList, downloadShipmentPackingListPerOrder } from "../../utils/packingList";
 import { showShadowMessages } from "../../utils/shadowMessages";
+import { downloadPickSheet } from "../../utils/pickSheet";
 import BolModal from "../../components/BolModal";
 
 const STATUS_COLORS = { SCHEDULED: "blue", PICKED_UP: "green", DELIVERED: "purple" };
@@ -35,17 +36,29 @@ export default function ShipmentPage() {
 
   useEffect(() => { load(); }, [load]);
 
-  // Put shadow-SKU lines on the SKU whose boxes ship, then build the slip
+  // Put shadow-SKU lines on the SKU whose boxes ship (before a packing list or pick sheet)
+  async function ordersReadyToPick() {
+    const { changes, messages } = await ordersApi.assignShadows(orders.map((o) => o.id));
+    showShadowMessages(messages);
+    if (!changes.length) return orders;
+    const ids = new Set(orders.map((o) => o.id));
+    const current = (await ordersApi.list()).filter((o) => ids.has(o.id));
+    setOrders(current);
+    return current;
+  }
+
+  async function pickSheet() {
+    try {
+      const current = await ordersReadyToPick();
+      await downloadPickSheet({ title: `Shipment ${shipment.shipmentNumber}`, fileName: `pick_sheet_${shipment.shipmentNumber}`, orders: current });
+    } catch (err) {
+      message.error(`Couldn't make pick sheet: ${err.message}`);
+    }
+  }
+
   async function packingList(perOrder) {
     try {
-      const { changes, messages } = await ordersApi.assignShadows(orders.map((o) => o.id));
-      showShadowMessages(messages);
-      let current = orders;
-      if (changes.length) {
-        const ids = new Set(orders.map((o) => o.id));
-        current = (await ordersApi.list()).filter((o) => ids.has(o.id));
-        setOrders(current);
-      }
+      const current = await ordersReadyToPick();
       if (perOrder) await downloadShipmentPackingListPerOrder(shipment, current);
       else await downloadShipmentPackingList(shipment, current);
     } catch (err) {
@@ -80,6 +93,7 @@ export default function ShipmentPage() {
         </Space>
         <Space wrap>
           <Button icon={<FileExcelOutlined />} disabled={!orders.length} onClick={handlePackingList}>Packing list</Button>
+          <Button icon={<OrderedListOutlined />} disabled={!orders.length} onClick={pickSheet}>Pick sheet</Button>
           <Button icon={<FilePdfOutlined />} disabled={!orders.length} onClick={() => setBolOpen(true)}>BOL</Button>
           <Button onClick={() => navigate("/shipments")}>Edit on Shipments</Button>
         </Space>

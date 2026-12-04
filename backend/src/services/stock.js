@@ -3,10 +3,13 @@
 //
 // reason: INITIAL, IMPORT, MANUAL, STOCK_UPLOAD, TRANSFER_IN, TRANSFER_OUT,
 //   RECEIVED, UNRECEIVED, RESTOCK_DELETED, SHIPPED, UNSHIPPED, ORDER_DELETED,
-//   ADJUSTMENT (Adjust stock on a product page; note = the reason given)
+//   ADJUSTMENT (Adjust stock on a product page; note = the reason given),
+//   AISLE_MOVE (units moved between aisles; change 0, on-hand unchanged)
 
 // Pass either `change` (+/- units) or `setTo` (a new on-hand total).
 // Returns the warehouse's on-hand after the change.
+const { fitAislesToOnHand } = require("./aisles");
+
 async function changeStock(tx, { productId, warehouseId, change, setTo, reason, note, orderId, restockId, containerId, by }) {
   const where = { productId_warehouseId: { productId, warehouseId } };
   let after;
@@ -27,6 +30,8 @@ async function changeStock(tx, { productId, warehouseId, change, setTo, reason, 
     after = row.onHand;
     delta = change;
   }
+  // Less on hand: aisle counts can't add up to more than the new total
+  if (delta < 0) await fitAislesToOnHand(tx, productId, warehouseId);
   if (delta !== 0) {
     await tx.stockMovement.create({
       data: {

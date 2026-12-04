@@ -19,7 +19,10 @@ function addressFields(body) {
 router.get(
   "/",
   asyncHandler(async (req, res) => {
-    const warehouses = await prisma.warehouse.findMany({ orderBy: { id: "asc" } });
+    const warehouses = await prisma.warehouse.findMany({
+      orderBy: { id: "asc" },
+      include: { aisles: { orderBy: [{ sortOrder: "asc" }, { name: "asc" }], select: { id: true, name: true, sortOrder: true } } },
+    });
     res.json(warehouses);
   })
 );
@@ -156,6 +159,56 @@ router.post(
     });
 
     res.json({ message: `Transferred ${quantity} units of ${sku} successfully` });
+  })
+);
+
+// Aisles: names are short labels like "A3" or "12", unique per warehouse
+const aisleName = (v) => (v == null ? "" : String(v).trim().slice(0, 50));
+
+// POST /api/warehouses/:id/aisles — { name } or { names: [...] } adds aisles
+// (names that already exist are skipped)
+router.post(
+  "/:id/aisles",
+  asyncHandler(async (req, res) => {
+    const warehouseId = Number(req.params.id);
+    const names = [...new Set((req.body.names ?? [req.body.name]).map(aisleName).filter(Boolean))];
+    if (!names.length) return res.status(400).json({ message: "Enter an aisle name" });
+    if (!(await prisma.warehouse.findUnique({ where: { id: warehouseId } }))) {
+      return res.status(404).json({ message: "Warehouse not found" });
+    }
+    const last = await prisma.warehouseAisle.findFirst({ where: { warehouseId }, orderBy: { sortOrder: "desc" } });
+    let order = (last?.sortOrder ?? -1) + 1;
+    await prisma.warehouseAisle.createMany({
+      data: names.map((name) => ({ warehouseId, name, sortOrder: order++ })),
+      skipDuplicates: true,
+    });
+    res.status(201).json(await prisma.warehouseAisle.findMany({ where: { warehouseId }, orderBy: [{ sortOrder: "asc" }, { name: "asc" }] }));
+  })
+);
+
+// PUT /api/warehouses/:id/aisles/:aisleId — { name } renames an aisle
+router.put(
+  "/:id/aisles/:aisleId",
+  asyncHandler(async (req, res) => {
+    const name = aisleName(req.body.name);
+    if (!name) return res.status(400).json({ message: "Enter an aisle name" });
+    try {
+      const aisle = await prisma.warehouseAisle.update({ where: { id: Number(req.params.aisleId) }, data: { name } });
+      res.json(aisle);
+    } catch (err) {
+      if (err.code === "P2002") return res.status(409).json({ message: `This warehouse already has an aisle "${name}"` });
+      if (err.code === "P2025") return res.status(404).json({ message: "Aisle not found" });
+      throw err;
+    }
+  })
+);
+
+// DELETE /api/warehouses/:id/aisles/:aisleId — units in it go back to Unassigned
+router.delete(
+  "/:id/aisles/:aisleId",
+  asyncHandler(async (req, res) => {
+    await prisma.warehouseAisle.deleteMany({ where: { id: Number(req.params.aisleId), warehouseId: Number(req.params.id) } });
+    res.status(204).end();
   })
 );
 

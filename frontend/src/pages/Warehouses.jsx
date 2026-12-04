@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { Table, Button, Spin, Alert, Typography, Modal, Form, Input, message, Popconfirm, Switch, Tag } from "antd";
+import { Table, Button, Spin, Alert, Typography, Modal, Form, Input, message, Popconfirm, Switch, Tag, Space } from "antd";
 import { PlusOutlined, DeleteOutlined } from "@ant-design/icons";
 import { warehousesApi } from "../api/inventory";
+import WarehouseAislesModal, { AisleTags } from "../components/WarehouseAislesModal";
 
 // Street address, printed as the ship-from on BOLs
 const ADDRESS_FIELDS = (
@@ -120,6 +121,7 @@ export default function Warehouses() {
   const [error, setError] = useState(null);
   const [addOpen, setAddOpen] = useState(false);
   const [editingWarehouse, setEditingWarehouse] = useState(null);
+  const [aislesFor, setAislesFor] = useState(null);
 
   const loadWarehouses = useCallback(() => {
     setLoading(true);
@@ -171,6 +173,16 @@ export default function Warehouses() {
       render: (_, w) => (w.address ? `${w.address}, ${[w.city, w.state].filter(Boolean).join(", ")} ${w.zip || ""}`.trim() : "—"),
     },
     {
+      title: "Aisles",
+      key: "aisles",
+      render: (_, w) => (
+        <Space size={4} wrap onClick={(e) => e.stopPropagation()}>
+          <AisleTags aisles={w.aisles} />
+          <Button size="small" onClick={() => setAislesFor(w)}>{w.aisles?.length ? "Edit" : "Set up aisles"}</Button>
+        </Space>
+      ),
+    },
+    {
       title: "",
       key: "actions",
       render: (_, warehouse) => (
@@ -213,6 +225,10 @@ export default function Warehouses() {
           style: { cursor: "pointer" },
         })}
       />
+
+      {aislesFor && (
+        <WarehouseAislesModal warehouse={aislesFor} onClose={() => setAislesFor(null)} onChanged={loadWarehouses} />
+      )}
 
       <NewWarehouseModal open={addOpen} onClose={() => setAddOpen(false)} onCreated={loadWarehouses} />
 

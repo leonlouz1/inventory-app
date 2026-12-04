@@ -1,4 +1,5 @@
 const { changeStock } = require("./stock");
+const { takePicksForShipping, returnPicksFromShipping } = require("./aisles");
 
 // Moves real on-hand stock when an order's status crosses the Shipped
 // boundary. delta=-1 when entering Shipped (goods physically leave), +1 when
@@ -9,6 +10,9 @@ const { changeStock } = require("./stock");
 async function adjustStockForShippedTransition(tx, lines, sign, opts = {}) {
   for (const line of lines) {
     if (!line.warehouseId) continue;
+    // Leaving the warehouse: out of the aisles it's picked from first
+    // eslint-disable-next-line no-await-in-loop
+    if (sign < 0) await takePicksForShipping(tx, line);
     // eslint-disable-next-line no-await-in-loop
     await changeStock(tx, {
       productId: line.productId,
@@ -19,6 +23,9 @@ async function adjustStockForShippedTransition(tx, lines, sign, opts = {}) {
       orderId: line.orderId ?? opts.orderId,
       by: opts.by,
     });
+    // Coming back: into the aisles it was picked from
+    // eslint-disable-next-line no-await-in-loop
+    if (sign > 0) await returnPicksFromShipping(tx, line);
   }
 }
 

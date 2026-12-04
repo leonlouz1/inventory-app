@@ -438,6 +438,32 @@ async function runStartupMigrations() {
     await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "stock_movements_product_id_created_at_idx" ON "stock_movements"("product_id", "created_at")`);
     await prisma.$executeRawUnsafe(`ALTER TABLE "warehouses" ADD COLUMN IF NOT EXISTS "count_in_ats" BOOLEAN NOT NULL DEFAULT true`);
     await prisma.$executeRawUnsafe(`ALTER TABLE "linesheet_items" ADD COLUMN IF NOT EXISTS "block_name" VARCHAR(200)`);
+    // Aisles inside warehouses, units per aisle, and order line picks
+    await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "warehouse_aisles" (
+    "id" SERIAL NOT NULL,
+    "warehouse_id" INTEGER NOT NULL REFERENCES "warehouses"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    "name" VARCHAR(50) NOT NULL,
+    "sort_order" INTEGER NOT NULL DEFAULT 0,
+    CONSTRAINT "warehouse_aisles_pkey" PRIMARY KEY ("id")
+)`);
+    await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "warehouse_aisles_warehouse_id_name_key" ON "warehouse_aisles"("warehouse_id", "name")`);
+    await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "aisle_stock" (
+    "id" SERIAL NOT NULL,
+    "product_id" INTEGER NOT NULL REFERENCES "products"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    "aisle_id" INTEGER NOT NULL REFERENCES "warehouse_aisles"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    "qty" INTEGER NOT NULL DEFAULT 0,
+    CONSTRAINT "aisle_stock_pkey" PRIMARY KEY ("id")
+)`);
+    await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "aisle_stock_product_id_aisle_id_key" ON "aisle_stock"("product_id", "aisle_id")`);
+    await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "order_line_picks" (
+    "id" SERIAL NOT NULL,
+    "order_line_id" INTEGER NOT NULL REFERENCES "order_lines"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    "product_id" INTEGER NOT NULL,
+    "aisle_id" INTEGER REFERENCES "warehouse_aisles"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    "qty" INTEGER NOT NULL,
+    CONSTRAINT "order_line_picks_pkey" PRIMARY KEY ("id")
+)`);
+    await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "order_line_picks_order_line_id_idx" ON "order_line_picks"("order_line_id")`);
     await seedProductFields(prisma);
     await seedStorageHangers(prisma);
     if (!hadUpcGroups) await groupExistingUpcNumbers(prisma);

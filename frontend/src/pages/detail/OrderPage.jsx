@@ -5,11 +5,13 @@ import {
   Alert, Button, Card, Descriptions, DatePicker, Modal, Popconfirm, Select, Space, Spin, Table, Tag, Typography, message,
 } from "antd";
 import {
-  ArrowLeftOutlined, DeleteOutlined, EditOutlined, FileExcelOutlined, MailOutlined, PlusOutlined, ScissorOutlined,
+  ArrowLeftOutlined, DeleteOutlined, EditOutlined, FileExcelOutlined, MailOutlined, OrderedListOutlined, PlusOutlined, ScissorOutlined,
 } from "@ant-design/icons";
 import { ordersApi, productsApi, skuGroupsApi, warehousesApi } from "../../api/inventory";
 import { ORDER_STATUSES, ORDER_STATUS_COLORS, ORDER_STATUS_LABELS } from "../../constants/orderStatuses";
 import { downloadPackingList } from "../../utils/packingList";
+import { downloadPickSheet } from "../../utils/pickSheet";
+import PicksModal, { PicksCell } from "../../components/PicksModal";
 import { showShadowMessages } from "../../utils/shadowMessages";
 import ProjectionTag from "../../components/ProjectionTag";
 import CancelDateTag from "../../components/CancelDateTag";
@@ -30,6 +32,7 @@ export default function OrderPage() {
   const [products, setProducts] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
   const [editingLine, setEditingLine] = useState(null);
+  const [pickingLine, setPickingLine] = useState(null);
   const [addingLine, setAddingLine] = useState(false);
   const [emailOpen, setEmailOpen] = useState(false);
   const [splitOpen, setSplitOpen] = useState(false);
@@ -85,6 +88,18 @@ export default function OrderPage() {
     }
   }
 
+  async function handlePickSheet() {
+    try {
+      const { changes, messages } = await ordersApi.assignShadows([order.id]);
+      showShadowMessages(messages);
+      const fresh = changes.length ? await ordersApi.get(order.id) : order;
+      await downloadPickSheet({ title: `Order ${fresh.orderNumber}`, fileName: `pick_sheet_${fresh.orderNumber}`, orders: [fresh] });
+      if (changes.length) load();
+    } catch (err) {
+      message.error(`Couldn't make pick sheet: ${err.message}`);
+    }
+  }
+
   async function handleDelete() {
     try {
       await ordersApi.delete(order.id);
@@ -125,6 +140,13 @@ export default function OrderPage() {
         : qty),
     },
     { title: "Warehouse", dataIndex: "warehouseName", render: (v) => v || "Unassigned" },
+    {
+      title: "Pick from",
+      key: "picks",
+      render: (_, line) => (open && line.warehouseId
+        ? <Button type="link" size="small" style={{ padding: 0, height: "auto" }} onClick={() => setPickingLine(line)}><PicksCell line={line} /></Button>
+        : <PicksCell line={line} />),
+    },
     { title: "Ship Date", dataIndex: "shipDate" },
     { title: "Container #", dataIndex: "containerNumber", render: (v) => v || "—" },
     { title: "Carton Marking", dataIndex: "cartonMarking", render: (v) => v || "—" },
@@ -193,6 +215,9 @@ export default function OrderPage() {
             options={ORDER_STATUSES.map((s) => ({ value: s, label: ORDER_STATUS_LABELS[s] }))}
           />
           <Button icon={<FileExcelOutlined />} onClick={handlePackingList}>Packing list</Button>
+          <Button icon={<OrderedListOutlined />} onClick={handlePickSheet}>
+            Pick sheet
+          </Button>
           <Button icon={<MailOutlined />} onClick={() => setEmailOpen(true)}>Email</Button>
           {open && <Button icon={<ScissorOutlined />} onClick={() => setSplitOpen(true)}>Split</Button>}
           <Popconfirm title={`Delete ${order.orderNumber}?`} okText="Delete" okButtonProps={{ danger: true }} onConfirm={handleDelete}>
@@ -291,6 +316,14 @@ export default function OrderPage() {
         products={products}
         warehouses={warehouses}
       />
+      {pickingLine && (
+        <PicksModal
+          orderId={order.id}
+          line={pickingLine}
+          onClose={() => setPickingLine(null)}
+          onSaved={() => { setPickingLine(null); load(); }}
+        />
+      )}
       <EmailOrderModal open={emailOpen} onClose={() => setEmailOpen(false)} order={order} />
       {splitOpen && <SplitOrderModal order={order} onClose={() => setSplitOpen(false)} onSplit={load} />}
       <Modal

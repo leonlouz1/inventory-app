@@ -6,6 +6,7 @@ const { applyPendingRestocks } = require("../services/autoReceive");
 const { PENDING_STATUSES } = require("../constants/orderStatuses");
 const { NOT_INCOMING_RESTOCK_STATUSES } = require("../constants/restockStatuses");
 const { changeStock } = require("../services/stock");
+const { availability, pairKey, UNASSIGNED } = require("../services/aisles");
 const { atsWarehouseFilters } = require("../services/atsWarehouses");
 const { defaultCasePack } = require("../constants/categories");
 const { systemUpcFor } = require("../services/upcProducts");
@@ -707,6 +708,87 @@ router.post(
       }
     }, { timeout: 60000 });
     res.json({ updated: rows.length });
+  })
+);
+
+// GET /api/products/:id/aisles — where this product sits in each warehouse
+// that has aisles set up or has it on hand: units per aisle, Unassigned, and
+// how much of each is already picked for open orders
+router.get(
+  "/:id/aisles",
+  asyncHandler(async (req, res) => {
+    const id = Number(req.params.id);
+    const [warehouses, stock] = await Promise.all([
+      prisma.warehouse.findMany({ orderBy: { id: "asc" }, include: { _count: { select: { aisles: true } } } }),
+      prisma.warehouseStock.findMany({ where: { productId: id } }),
+    ]);
+    const onHandBy = new Map(stock.map((s) => [s.warehouseId, s.onHand]));
+    const shown = warehouses.filter((w) => w._count.aisles > 0 || (onHandBy.get(w.id) ?? 0) !== 0);
+    const avail = await availability(prisma, shown.map((w) => ({ productId: id, warehouseId: w.id })));
+    res.json(shown.map((w) => {
+      const a = avail.get(pairKey(id, w.id));
+      return {
+        warehouseId: w.id,
+        warehouseName: w.name,
+        onHand: onHandBy.get(w.id) ?? 0,
+        aisles: a.aisles.map(({ id: aisleId, name, qty, free }) => ({ id: aisleId, name, qty, picked: qty - free })),
+        unassigned: a.unassigned,
+        unassignedPicked: a.unassigned - a.unassignedFree,
+      };
+    }));
+  })
+);
+
+// POST /api/products/:id/aisles/move — { warehouseId, fromAisleId, toAisleId, qty }
+// moves units between aisles (null = Unassigned). On-hand doesn't change.
+router.post(
+  "/:id/aisles/move",
+  asyncHandler(async (req, res) => {
+    const productId = Number(req.params.id);
+    const warehouseId = Number(req.body.warehouseId);
+    const fromAisleId = req.body.fromAisleId ? Number(req.body.fromAisleId) : null;
+    const toAisleId = req.body.toAisleId ? Number(req.body.toAisleId) : null;
+    const qty = Number(req.body.qty);
+    if (!Number.isInteger(qty) || qty <= 0) return res.status(400).json({ message: "Quantity must be a whole number above 0" });
+    if (fromAisleId === toAisleId) return res.status(400).json({ message: "Pick two different places" });
+
+    const aisles = await prisma.warehouseAisle.findMany({ where: { id: { in: [fromAisleId, toAisleId].filter(Boolean) } } });
+    if (aisles.length !== [fromAisleId, toAisleId].filter(Boolean).length || aisles.some((a) => a.warehouseId !== warehouseId)) {
+      return res.status(400).json({ message: "Those aisles aren't in that warehouse" });
+    }
+    const nameOf = (aisleId) => (aisleId ? aisles.find((a) => a.id === aisleId).name : UNASSIGNED);
+
+    try {
+      await prisma.$transaction(async (tx) => {
+        const a = (await availability(tx, [{ productId, warehouseId }])).get(pairKey(productId, warehouseId));
+        const have = fromAisleId ? (a.aisles.find((x) => x.id === fromAisleId)?.qty ?? 0) : a.unassigned;
+        if (have < qty) {
+          throw Object.assign(new Error(`Only ${have} in ${nameOf(fromAisleId)}`), { status: 400 });
+        }
+        if (fromAisleId) {
+          await tx.aisleStock.update({ where: { productId_aisleId: { productId, aisleId: fromAisleId } }, data: { qty: { decrement: qty } } });
+        }
+        if (toAisleId) {
+          await tx.aisleStock.upsert({
+            where: { productId_aisleId: { productId, aisleId: toAisleId } },
+            update: { qty: { increment: qty } },
+            create: { productId, aisleId: toAisleId, qty },
+          });
+        }
+        const stock = await tx.warehouseStock.findUnique({ where: { productId_warehouseId: { productId, warehouseId } } });
+        // In the stock history too (on-hand is unchanged)
+        await tx.stockMovement.create({
+          data: {
+            productId, warehouseId, change: 0, onHandAfter: stock?.onHand ?? 0, reason: "AISLE_MOVE",
+            note: `Moved ${qty} from ${nameOf(fromAisleId)} to ${nameOf(toAisleId)}`, userName: req.userName ?? null,
+          },
+        });
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      if (err.status) return res.status(err.status).json({ message: err.message });
+      throw err;
+    }
   })
 );
 

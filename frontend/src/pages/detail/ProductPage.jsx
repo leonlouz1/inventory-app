@@ -10,6 +10,7 @@ import BarcodeModal from "../../components/BarcodeModal";
 import ShadowSkusCard from "../../components/ShadowSkusCard";
 import ProductCostCard from "../../components/ProductCostCard";
 import AdjustStockModal from "../../components/AdjustStockModal";
+import StockByAisleCard from "../../components/StockByAisleCard";
 
 const orderLink = (n, row) => <Link to={`/orders/${row.orderId}`}>{n}</Link>;
 
@@ -28,6 +29,7 @@ const STOCK_REASONS = {
   UNSHIPPED: { label: "Un-shipped", color: "orange" },
   ORDER_DELETED: { label: "Order deleted", color: "orange" },
   ADJUSTMENT: { label: "Adjustment", color: "purple" },
+  AISLE_MOVE: { label: "Aisle move", color: "geekblue" },
 };
 
 const formatWhen = (iso) => new Date(iso).toLocaleString(undefined, { month: "numeric", day: "numeric", year: "2-digit", hour: "numeric", minute: "2-digit" });
@@ -151,18 +153,7 @@ export default function ProductPage() {
         </Col>
         {!isDesigner && (
           <Col xs={24} lg={12}>
-            <Card size="small" title="Stock by warehouse" style={{ marginBottom: 16 }}>
-              <Table
-                size="small"
-                rowKey="id"
-                pagination={false}
-                dataSource={warehouses}
-                columns={[
-                  { title: "Warehouse", dataIndex: "name" },
-                  { title: "On hand", key: "onHand", align: "right", render: (_, w) => product.stockByWarehouse?.[w.id] ?? 0 },
-                ]}
-              />
-            </Card>
+            <StockByAisleCard product={product} warehouses={warehouses} refreshKey={product} onMoved={load} />
           </Col>
         )}
       </Row>
@@ -241,7 +232,7 @@ export default function ProductPage() {
           <Card
             size="small"
             title={`Stock history (${(page.stockMovements || []).length})`}
-            extra={<Typography.Text type="secondary">Every change to on-hand stock since Nov 18, 2026</Typography.Text>}
+            extra={<Typography.Text type="secondary">Every change to on-hand stock since Nov 18, 2026, plus aisle moves</Typography.Text>}
             style={{ marginBottom: 16 }}
           >
             <Table
@@ -262,11 +253,11 @@ export default function ProductPage() {
                   title: "Change",
                   dataIndex: "change",
                   align: "right",
-                  render: (c) => (
+                  render: (c) => (c === 0 ? <span style={{ color: "#bbb" }}>—</span> : (
                     <Typography.Text strong type={c < 0 ? "danger" : "success"}>
                       {c > 0 ? "+" : ""}{c.toLocaleString()}
                     </Typography.Text>
-                  ),
+                  )),
                 },
                 { title: "Warehouse", dataIndex: "warehouseName", render: (v) => v || "—" },
                 { title: "On hand after", dataIndex: "onHandAfter", align: "right", render: (v) => v.toLocaleString() },

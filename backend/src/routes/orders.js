@@ -6,6 +6,13 @@ const { ORDER_STATUSES } = require("../constants/orderStatuses");
 const { adjustStockForShippedTransition, hasUnassignedLine } = require("../services/shippedStock");
 const { assignShadowLines, describeShadowChanges } = require("../services/shadowSkus");
 const { logOrderChanges } = require("../services/orderHistory");
+const { RESERVING_STATUSES, availability, pairKey, picksForLines, savePicks, UNASSIGNED } = require("../services/aisles");
+
+// Aisle picks for an order's lines, keyed by line id
+function linePicks(order) {
+  const open = RESERVING_STATUSES.includes(order.status);
+  return order.lines.map((l) => ({ id: l.id, productId: l.productId, warehouseId: l.warehouseId, quantity: l.quantity, shipDate: l.shipDate, open }));
+}
 
 const router = express.Router();
 
@@ -106,6 +113,7 @@ router.get(
       allLines.map((l) => ({ sku: l.product.sku, warehouseId: l.warehouseId, shipDate: l.shipDate }))
     );
     const resultByLineId = new Map(allLines.map((l, i) => [l.id, shortfallResults[i]]));
+    const picksByLineId = await picksForLines(prisma, orders.flatMap(linePicks));
 
     const serialized = orders.map((order) => {
       const shipDates = order.lines.map((l) => l.shipDate.getTime());
@@ -149,6 +157,8 @@ router.get(
           containerNumber: line.containerNumber ?? null,
           cartonMarking: line.cartonMarking ?? null,
           projection: serializeShortfall(resultByLineId.get(line.id)),
+          picks: picksByLineId.get(line.id)?.picks ?? [],
+          picksSuggested: picksByLineId.get(line.id)?.suggested ?? false,
         })),
       };
     });
@@ -292,6 +302,7 @@ router.get(
     const shortfallResults = await checkShortfallBatch(
       order.lines.map((l) => ({ sku: l.product.sku, warehouseId: l.warehouseId, shipDate: l.shipDate }))
     );
+    const picksByLineId = await picksForLines(prisma, linePicks(order));
 
     res.json({
       id: order.id,
@@ -323,6 +334,8 @@ router.get(
         containerNumber: line.containerNumber ?? null,
         cartonMarking: line.cartonMarking ?? null,
         projection: serializeShortfall(shortfallResults[i]),
+        picks: picksByLineId.get(line.id)?.picks ?? [],
+        picksSuggested: picksByLineId.get(line.id)?.suggested ?? false,
       })),
     });
   })
@@ -640,6 +653,76 @@ router.put(
       shipDate: isoDate(updated.shipDate),
       projection: serializeShortfall(projection),
     });
+  })
+);
+
+// GET /api/orders/:id/lines/:lineId/pick-options — the line's warehouse aisles
+// with units in each and how many are free (not picked for other open orders)
+router.get(
+  "/:id/lines/:lineId/pick-options",
+  asyncHandler(async (req, res) => {
+    const line = await prisma.orderLine.findUnique({ where: { id: Number(req.params.lineId) } });
+    if (!line || line.orderId !== Number(req.params.id)) return res.status(404).json({ message: "Order line not found" });
+    if (!line.warehouseId) return res.json({ aisles: [], unassigned: 0, unassignedFree: 0 });
+    const a = (await availability(prisma, [{ productId: line.productId, warehouseId: line.warehouseId }], [line.id]))
+      .get(pairKey(line.productId, line.warehouseId));
+    res.json({
+      aisles: a.aisles.map(({ id, name, qty, free }) => ({ id, name, qty, free })),
+      unassigned: a.unassigned,
+      unassignedFree: a.unassignedFree,
+    });
+  })
+);
+
+// PUT /api/orders/:id/lines/:lineId/picks — { picks: [{ aisleId, qty }] } sets
+// which aisle(s) the line is picked from (aisleId null = Unassigned). Anything
+// not given an aisle is picked from Unassigned. { picks: [] } goes back to the
+// suggestion.
+router.put(
+  "/:id/lines/:lineId/picks",
+  asyncHandler(async (req, res) => {
+    const line = await prisma.orderLine.findUnique({
+      where: { id: Number(req.params.lineId) },
+      include: { order: true, product: true },
+    });
+    if (!line || line.orderId !== Number(req.params.id)) return res.status(404).json({ message: "Order line not found" });
+    if (!RESERVING_STATUSES.includes(line.order.status)) {
+      return res.status(409).json({ message: `Can't change picks on a ${line.order.status.toLowerCase()} order` });
+    }
+    if (!line.warehouseId) return res.status(400).json({ message: "Pick a warehouse for this line first" });
+
+    const raw = Array.isArray(req.body.picks) ? req.body.picks : [];
+    const byAisle = new Map();
+    for (const p of raw) {
+      const qty = Number(p.qty);
+      if (!Number.isInteger(qty) || qty < 0) return res.status(400).json({ message: "Quantities must be whole numbers" });
+      const aisleId = p.aisleId ? Number(p.aisleId) : null;
+      byAisle.set(aisleId, (byAisle.get(aisleId) ?? 0) + qty);
+    }
+    const aisleIds = [...byAisle.keys()].filter(Boolean);
+    const aisles = await prisma.warehouseAisle.findMany({ where: { id: { in: aisleIds } } });
+    if (aisles.length !== aisleIds.length || aisles.some((a) => a.warehouseId !== line.warehouseId)) {
+      return res.status(400).json({ message: "Those aisles aren't in this line's warehouse" });
+    }
+    const total = [...byAisle.values()].reduce((s, q) => s + q, 0);
+    if (total > line.quantity) {
+      return res.status(400).json({ message: `That's ${total} units, but the line is ${line.quantity}` });
+    }
+
+    const name = (aisleId) => (aisleId ? aisles.find((a) => a.id === aisleId).name : UNASSIGNED);
+    await prisma.$transaction(async (tx) => {
+      if (total === 0) {
+        await tx.orderLinePick.deleteMany({ where: { orderLineId: line.id } });
+      } else {
+        if (total < line.quantity) byAisle.set(null, (byAisle.get(null) ?? 0) + line.quantity - total);
+        await savePicks(tx, line, [...byAisle].map(([aisleId, qty]) => ({ aisleId, qty })));
+      }
+      const after = total === 0
+        ? "Suggested"
+        : [...byAisle].filter(([, q]) => q > 0).map(([aisleId, q]) => `${name(aisleId)} ${q}`).join(", ");
+      await logOrderChanges(tx, req, { orderId: line.orderId, lineId: line.id, sku: line.product.sku, field: "Pick from", before: null, after });
+    });
+    res.json({ ok: true });
   })
 );
 
