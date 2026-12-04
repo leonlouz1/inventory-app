@@ -3,6 +3,7 @@ const prisma = require("../prismaClient");
 const asyncHandler = require("../middleware/asyncHandler");
 
 const { changeStock } = require("../services/stock");
+const { availability, pairKey } = require("../services/aisles");
 
 const router = express.Router();
 
@@ -159,6 +160,55 @@ router.post(
     });
 
     res.json({ message: `Transferred ${quantity} units of ${sku} successfully` });
+  })
+);
+
+// GET /api/warehouses/:id/contents — every aisle with the products in it, and
+// what's Unassigned (on hand but not in an aisle). "picked" = units already
+// picked for open orders.
+router.get(
+  "/:id/contents",
+  asyncHandler(async (req, res) => {
+    const id = Number(req.params.id);
+    const warehouse = await prisma.warehouse.findUnique({
+      where: { id },
+      include: { aisles: { orderBy: [{ sortOrder: "asc" }, { name: "asc" }] } },
+    });
+    if (!warehouse) return res.status(404).json({ message: "Warehouse not found" });
+
+    const [stock, inAisles] = await Promise.all([
+      prisma.warehouseStock.findMany({ where: { warehouseId: id, onHand: { not: 0 } }, select: { productId: true } }),
+      prisma.aisleStock.findMany({ where: { qty: { gt: 0 }, aisle: { warehouseId: id } }, select: { productId: true } }),
+    ]);
+    const productIds = [...new Set([...stock, ...inAisles].map((r) => r.productId))];
+    const [products, avail] = await Promise.all([
+      prisma.product.findMany({
+        where: { id: { in: productIds } },
+        select: { id: true, sku: true, name: true, brand: true, color: true, attributes: true, imageUrl: true, casePack: true },
+      }),
+      availability(prisma, productIds.map((productId) => ({ productId, warehouseId: id }))),
+    ]);
+
+    const view = (p, qty, free) => ({
+      productId: p.id, sku: p.sku, name: p.name, brand: p.brand ?? null,
+      color: p.color || p.attributes?.color || null, imageUrl: p.imageUrl ?? null, casePack: p.casePack ?? null,
+      qty, picked: qty - free,
+    });
+    const aisles = new Map(warehouse.aisles.map((a) => [a.id, { id: a.id, name: a.name, items: [] }]));
+    const unassigned = [];
+    for (const p of products.sort((a, b) => a.sku.localeCompare(b.sku))) {
+      const a = avail.get(pairKey(p.id, id));
+      for (const x of a.aisles) if (x.qty > 0) aisles.get(x.id)?.items.push(view(p, x.qty, x.free));
+      if (a.unassigned > 0) unassigned.push(view(p, a.unassigned, a.unassignedFree));
+    }
+    const units = (items) => items.reduce((s, i) => s + i.qty, 0);
+    res.json({
+      id: warehouse.id,
+      name: warehouse.name,
+      location: warehouse.location,
+      aisles: [...aisles.values()].map((a) => ({ ...a, units: units(a.items) })),
+      unassigned: { items: unassigned, units: units(unassigned) },
+    });
   })
 );
 

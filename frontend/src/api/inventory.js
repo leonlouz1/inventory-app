@@ -61,6 +61,7 @@ export const warehousesApi = {
   update: (id, data) => apiClient.put(`/warehouses/${id}`, data),
   delete: (id) => apiClient.delete(`/warehouses/${id}`),
   transfer: (data) => apiClient.post("/warehouses/transfer", data),
+  contents: (id) => apiClient.get(`/warehouses/${id}/contents`),
   addAisles: (id, names) => apiClient.post(`/warehouses/${id}/aisles`, { names }),
   renameAisle: (id, aisleId, name) => apiClient.put(`/warehouses/${id}/aisles/${aisleId}`, { name }),
   deleteAisle: (id, aisleId) => apiClient.delete(`/warehouses/${id}/aisles/${aisleId}`),

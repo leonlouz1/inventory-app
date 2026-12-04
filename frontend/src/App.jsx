@@ -31,6 +31,7 @@ import OrderPage from "./pages/detail/OrderPage";
 import ProductPage from "./pages/detail/ProductPage";
 import ShipmentPage from "./pages/detail/ShipmentPage";
 import ContainerPage from "./pages/detail/ContainerPage";
+import WarehousePage from "./pages/detail/WarehousePage";
 import { useRole, DESIGNER_PATHS } from "./hooks/useRole";
 
 function DesignerRoutes() {
@@ -73,6 +74,7 @@ function AppRoutes() {
         <Route path="/restocks" element={<Restocks />} />
         <Route path="/products" element={<Products />} />
         <Route path="/warehouses" element={<Warehouses />} />
+        <Route path="/warehouses/:id" element={<WarehousePage />} />
         <Route path="/customers" element={<Customer />} />
         <Route path="/calendar" element={<CalendarView />} />
         <Route path="/sku-groups" element={<SkuGroups />} />

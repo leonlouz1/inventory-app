@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Table, Button, Spin, Alert, Typography, Modal, Form, Input, message, Popconfirm, Switch, Tag, Space } from "antd";
-import { PlusOutlined, DeleteOutlined } from "@ant-design/icons";
+import { PlusOutlined, DeleteOutlined, EditOutlined } from "@ant-design/icons";
+import { Link, useNavigate } from "react-router-dom";
 import { warehousesApi } from "../api/inventory";
 import WarehouseAislesModal, { AisleTags } from "../components/WarehouseAislesModal";
 
@@ -122,6 +123,7 @@ export default function Warehouses() {
   const [addOpen, setAddOpen] = useState(false);
   const [editingWarehouse, setEditingWarehouse] = useState(null);
   const [aislesFor, setAislesFor] = useState(null);
+  const navigate = useNavigate();
 
   const loadWarehouses = useCallback(() => {
     setLoading(true);
@@ -156,7 +158,7 @@ export default function Warehouses() {
       sorter: (a, b) => a.name.localeCompare(b.name),
       render: (name, w) => (
         <>
-          {name}
+          <Link to={`/warehouses/${w.id}`} onClick={(e) => e.stopPropagation()}><strong>{name}</strong></Link>
           {w.countInAts === false && <Tag style={{ marginLeft: 8 }}>Not in ATS</Tag>}
         </>
       ),
@@ -186,6 +188,13 @@ export default function Warehouses() {
       title: "",
       key: "actions",
       render: (_, warehouse) => (
+        <Space size={0}>
+        <Button
+          icon={<EditOutlined />}
+          type="text"
+          title="Edit name, address and settings"
+          onClick={(e) => { e.stopPropagation(); setEditingWarehouse(warehouse); }}
+        />
         <Popconfirm
           title={`Delete ${warehouse.name}?`}
           description="This is only allowed if it has no stock on hand, order lines, or restocks on record."
@@ -196,6 +205,7 @@ export default function Warehouses() {
         >
           <Button icon={<DeleteOutlined />} danger type="text" onClick={(e) => e.stopPropagation()} />
         </Popconfirm>
+        </Space>
       ),
     },
   ];
@@ -221,7 +231,7 @@ export default function Warehouses() {
         rowKey="id"
         pagination={false}
         onRow={(warehouse) => ({
-          onClick: () => setEditingWarehouse(warehouse),
+          onClick: () => navigate(`/warehouses/${warehouse.id}`),
           style: { cursor: "pointer" },
         })}
       />

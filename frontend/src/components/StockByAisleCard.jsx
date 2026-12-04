@@ -78,7 +78,7 @@ export default function StockByAisleCard({ product, warehouses, refreshKey, onMo
   );
 }
 
-function MoveModal({ product, row, onClose, onMoved }) {
+export function MoveModal({ product, row, onClose, onMoved }) {
   const places = [
     { value: UNASSIGNED, label: `Unassigned (${row.unassigned})`, qty: row.unassigned },
     ...row.aisles.map((a) => ({ value: a.id, label: `${a.name} (${a.qty})`, qty: a.qty })),
