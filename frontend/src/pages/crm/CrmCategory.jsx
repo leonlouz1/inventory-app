@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Alert, Button, Collapse, Input, Segmented, Select, Space, Table, Tag, Tooltip, Typography, message } from "antd";
 import {
-  CheckCircleOutlined, EyeInvisibleOutlined, EyeOutlined, PlusOutlined, UploadOutlined, VerticalAlignBottomOutlined, VerticalAlignTopOutlined,
+  CheckCircleOutlined, EyeInvisibleOutlined, EyeOutlined, MergeCellsOutlined, PlusOutlined, SplitCellsOutlined, UploadOutlined, VerticalAlignBottomOutlined, VerticalAlignTopOutlined,
 } from "@ant-design/icons";
 import dayjs from "dayjs";
 import { crmApi } from "../../api/inventory";
@@ -24,19 +24,26 @@ const isDue = (b) => b.nextFollowUp && b.nextFollowUp <= today() && !["Not Inter
 
 // One row per retailer. The main buyer is whoever was worked with most
 // recently (then the most advanced status); the rest fold under the row.
-function groupByRetailer(buyers) {
+// Buyers set to "own row" for this category (e.g. two buyers at one retailer
+// who buy different items) get a row of their own instead.
+function groupByRetailer(buyers, category) {
   const byRetailer = new Map();
+  const own = [];
   for (const b of buyers) {
+    if (b.ownRowCategories?.includes(category)) {
+      own.push({ ...b, key: `c${b.id}`, others: [], buyerIds: [b.id], ownRow: true });
+      continue;
+    }
     if (!byRetailer.has(b.retailerId)) byRetailer.set(b.retailerId, []);
     byRetailer.get(b.retailerId).push(b);
   }
-  return [...byRetailer.values()].map((group) => {
+  return [...[...byRetailer.values()].map((group) => {
     const [main, ...others] = [...group].sort((a, b) =>
       (b.lastActivity?.date || "").localeCompare(a.lastActivity?.date || "")
       || STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status)
       || a.name.localeCompare(b.name));
     return { ...main, key: `r${main.retailerId}`, others, buyerIds: group.map((b) => b.id) };
-  });
+  }), ...own];
 }
 
 // Fresh state per category when switching between them in the menu
@@ -82,9 +89,14 @@ function CrmCategory({ category }) {
   // Retailers you're chasing up top; accounts already ordering sit in Active
   // accounts below, and the ones you're not chasing are parked in Hidden
   const dueOnly = (groups) => groups.filter((g) => view !== "due" || [g, ...g.others].some(isDue));
-  const filtered = dueOnly(groupByRetailer(matches.filter((r) => !isHidden(r) && !isActive(r))));
-  const activeRows = dueOnly(groupByRetailer(matches.filter(isActive)));
-  const hiddenRows = groupByRetailer(matches.filter(isHidden));
+  const filtered = dueOnly(groupByRetailer(matches.filter((r) => !isHidden(r) && !isActive(r)), category));
+  const activeRows = dueOnly(groupByRetailer(matches.filter(isActive), category));
+  const hiddenRows = groupByRetailer(matches.filter(isHidden), category);
+  // Retailers with more than one row (a buyer on their own row): show each
+  // buyer's title so the rows can be told apart, and count the retailer once
+  const rowsPerRetailer = new Map();
+  for (const g of [...filtered, ...activeRows, ...hiddenRows]) rowsPerRetailer.set(g.retailerId, (rowsPerRetailer.get(g.retailerId) ?? 0) + 1);
+  const retailerCount = (groups) => new Set(groups.map((g) => g.retailerId)).size;
   const idsFor = (keys, groups) => groups.filter((g) => keys.includes(g.key)).flatMap((g) => g.buyerIds);
 
   async function moveTo(ids, to) {
@@ -94,6 +106,16 @@ function CrmCategory({ category }) {
       setSelected([]);
       setSelectedActive([]);
       setSelectedHidden([]);
+      load();
+    } catch (err) {
+      message.error(err.message);
+    }
+  }
+
+  async function setOwnRow(contactId, on) {
+    try {
+      await crmApi.setOwnRow(category, contactId, on);
+      message.success(on ? "Now on its own row" : "Folded back under the retailer");
       load();
     } catch (err) {
       message.error(err.message);
@@ -126,8 +148,13 @@ function CrmCategory({ category }) {
       width: 160,
       sorter: (a, b) => a.name.localeCompare(b.name),
       render: (v, r) => (
-        <Space size={4}>
-          <a style={{ fontWeight: 500 }}>{v}</a>
+        <Space size={4} wrap>
+          <span>
+            <a style={{ fontWeight: 500 }}>{v}</a>
+            {rowsPerRetailer.get(r.retailerId) > 1 && r.title && (
+              <div style={{ fontSize: 11, color: "#8c8c8c", lineHeight: 1.3 }}>{r.title}</div>
+            )}
+          </span>
           {r.role === "DMM" && (
             <Tooltip title="No buyer here for this category yet">
               <Tag color="gold" style={{ margin: 0, fontSize: 11 }}>DMM</Tag>
@@ -136,6 +163,16 @@ function CrmCategory({ category }) {
           {r.others?.length > 0 && (
             <Tooltip title={r.others.map((o) => o.name).join(", ")}>
               <Tag style={{ margin: 0, fontSize: 11 }}>+{r.others.length}</Tag>
+            </Tooltip>
+          )}
+          {r.ownRow && (
+            <Tooltip title={`Has its own row in ${category}. Click to fold back under ${r.retailerName}.`}>
+              <Button
+                type="text"
+                size="small"
+                icon={<MergeCellsOutlined />}
+                onClick={(e) => { e.stopPropagation(); setOwnRow(r.id, false); }}
+              />
             </Tooltip>
           )}
         </Space>
@@ -233,6 +270,9 @@ function CrmCategory({ category }) {
         {r.others.map((o) => (
           <div key={o.id} style={{ display: "flex", gap: 16, alignItems: "center", flexWrap: "wrap" }}>
             <a onClick={() => setOpenId(o.id)} style={{ fontWeight: 500, minWidth: 150 }}>{o.name}</a>
+            <Tooltip title={`Show ${o.name} as a separate ${r.retailerName} row (e.g. buys different items)`}>
+              <Button size="small" icon={<SplitCellsOutlined />} onClick={() => setOwnRow(o.id, true)}>Own row</Button>
+            </Tooltip>
             <Tag color={STATUS_COLORS[o.status]} style={{ margin: 0 }}>{o.status}</Tag>
             <Typography.Text type="secondary" style={{ fontSize: 12, flex: 1, minWidth: 200 }} ellipsis>
               {o.lastActivity ? `${dayjs(o.lastActivity.date).format("MMM D")} · ${o.lastActivity.notes || o.lastActivity.actionTaken}` : "Nothing logged"}
@@ -251,7 +291,7 @@ function CrmCategory({ category }) {
         <Typography.Title level={4} style={{ margin: 0 }}>
           {category} {rows && (
             <span style={{ color: "#aaa", fontWeight: 400, fontSize: 15 }}>
-              ({filtered.length} retailers{activeRows.length ? `, ${activeRows.length} active` : ""}{hiddenRows.length ? `, ${hiddenRows.length} hidden` : ""})
+              ({retailerCount(filtered)} retailers{activeRows.length ? `, ${retailerCount(activeRows)} active` : ""}{hiddenRows.length ? `, ${retailerCount(hiddenRows)} hidden` : ""})
             </span>
           )}
         </Typography.Title>
@@ -293,7 +333,7 @@ function CrmCategory({ category }) {
             key: "active",
             label: (
               <span>
-                <CheckCircleOutlined style={{ color: "#52c41a" }} /> Active accounts ({activeRows.length})
+                <CheckCircleOutlined style={{ color: "#52c41a" }} /> Active accounts ({retailerCount(activeRows)})
                 {activeDueCount > 0 && <Tag color="orange" style={{ marginLeft: 8 }}>{activeDueCount} follow-up{activeDueCount === 1 ? "" : "s"} due</Tag>}
                 <Typography.Text type="secondary" style={{ marginLeft: 8, fontSize: 12 }}>
                   Accounts you've moved down so they stay out of the way of the list above.
@@ -336,7 +376,7 @@ function CrmCategory({ category }) {
             key: "hidden",
             label: (
               <span>
-                <EyeInvisibleOutlined /> Hidden ({hiddenRows.length})
+                <EyeInvisibleOutlined /> Hidden ({retailerCount(hiddenRows)})
                 <Typography.Text type="secondary" style={{ marginLeft: 8, fontSize: 12 }}>
                   Buyers you're not chasing right now. Their history is kept; bring them back any time.
                 </Typography.Text>

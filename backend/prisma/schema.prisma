@@ -319,6 +319,7 @@ model CrmContact {
   categories       String[]  @default([])
   hiddenCategories String[]  @default([]) @map("hidden_categories") // parked on these category work lists
   activeCategories String[]  @default([]) @map("active_categories") // in the Active accounts section of these work lists
+  ownRowCategories String[]  @default([]) @map("own_row_categories") // own row on these work lists, not folded under the retailer
   pitchedCategories String[] @default([]) @map("pitched_categories") // pitched, not yet confirmed they buy it (Pitches page)
   // On the Call List (cold calling) since this time; cleared when a call is logged
   callListAt       DateTime? @map("call_list_at") @db.Timestamptz

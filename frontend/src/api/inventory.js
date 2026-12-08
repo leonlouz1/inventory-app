@@ -114,6 +114,7 @@ export const crmApi = {
   removeFromCallList: (contactId) => apiClient.delete(`/crm/contacts/${contactId}/call-list`),
   pitchResult: (contactId, category, buys, buysInstead) => apiClient.post(`/crm/contacts/${contactId}/pitch-result`, { category, buys, buysInstead }),
   moveInCategory: (category, contactIds, to) => apiClient.post(`/crm/category/${encodeURIComponent(category)}/move`, { contactIds, to }),
+  setOwnRow: (category, contactId, on) => apiClient.post(`/crm/category/${encodeURIComponent(category)}/own-row`, { contactId, on }),
   log: (data) => apiClient.post("/crm/log", data),
   importRows: (category, rows) => apiClient.post("/crm/import", { category, rows }),
   // activity

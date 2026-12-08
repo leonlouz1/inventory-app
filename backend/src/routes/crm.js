@@ -84,6 +84,7 @@ function serializeContact(c) {
     categories: c.categories || [],
     hiddenCategories: c.hiddenCategories || [],
     activeCategories: c.activeCategories || [],
+    ownRowCategories: c.ownRowCategories || [],
     pitchedCategories: c.pitchedCategories || [],
     callListAt: c.callListAt ? c.callListAt.toISOString() : null,
     callListCategory: c.callListCategory ?? null,
@@ -688,6 +689,22 @@ router.post("/category/:category/move", async (req, res) => {
       },
     })));
     res.json({ updated: contacts.length });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// POST /api/crm/category/:category/own-row — { contactId, on }: show a buyer on
+// their own row in that category's work list (e.g. two buyers at one retailer
+// who buy different things), or fold them back under the retailer
+router.post("/category/:category/own-row", async (req, res) => {
+  try {
+    const { category } = req.params;
+    const c = await prisma.crmContact.findUnique({ where: { id: Number(req.body.contactId) } });
+    if (!c) return res.status(404).json({ message: "Buyer not found" });
+    const list = c.ownRowCategories.filter((x) => x !== category);
+    await prisma.crmContact.update({ where: { id: c.id }, data: { ownRowCategories: req.body.on ? [...list, category] : list } });
+    res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
