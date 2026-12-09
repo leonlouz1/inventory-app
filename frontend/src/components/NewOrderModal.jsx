@@ -17,6 +17,7 @@ import {
 import { PlusOutlined, DeleteOutlined, FileSearchOutlined, CloseOutlined } from "@ant-design/icons";
 import dayjs from "dayjs";
 import { ordersApi, crmApi } from "../api/inventory";
+import { useWarehouseStock, warehouseOptions } from "../utils/warehouseStock";
 import { ORDER_STATUSES, ORDER_STATUS_LABELS } from "../constants/orderStatuses";
 import { uploadOrderDocument } from "../utils/orderDocuments";
 import PoViewer from "./PoViewer";
@@ -80,10 +81,8 @@ export default function NewOrderModal({ open, onClose, onCreated, products, ware
     () => products.map((p) => ({ value: p.sku, label: `${p.sku} — ${p.name}` })),
     [products]
   );
-  const warehouseOptions = useMemo(
-    () => warehouses.map((w) => ({ value: w.id, label: w.name })),
-    [warehouses]
-  );
+  // Stock per warehouse for every SKU picked so far, in one request
+  const stockBySku = useWarehouseStock(open ? lines.map((l) => l.sku) : []);
 
   useEffect(() => {
     if (!open) return;
@@ -247,8 +246,9 @@ export default function NewOrderModal({ open, onClose, onCreated, products, ware
         <Select
           allowClear
           placeholder="Unassigned"
-          style={{ width: 150 }}
-          options={warehouseOptions}
+          style={{ width: 190 }}
+          popupMatchSelectWidth={false}
+          options={warehouseOptions(warehouses, stockBySku[line.sku], line.quantity)}
           value={line.warehouseId}
           onChange={(value) => updateLine(line.key, { warehouseId: value })}
         />

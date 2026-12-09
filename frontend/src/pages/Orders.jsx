@@ -4,6 +4,8 @@ import dayjs from "dayjs";
 import { Table, Button, Tag, Spin, Alert, Popconfirm, message, Typography, Space, Select, Modal, Input, DatePicker, Upload, Collapse } from "antd";
 import { PlusOutlined, DeleteOutlined, EditOutlined, UploadOutlined, FileExcelOutlined, TruckOutlined, MailOutlined, DownloadOutlined, ScissorOutlined, FileSearchOutlined } from "@ant-design/icons";
 import { ordersApi, productsApi, warehousesApi, restocksApi, shipmentsApi, skuGroupsApi } from "../api/inventory";
+import { StockPopover } from "../components/WarehouseStock";
+import { invalidateWarehouseStock } from "../utils/warehouseStock";
 import NewOrderModal from "../components/NewOrderModal";
 import EmailOrderModal from "../components/EmailOrderModal";
 import SplitOrderModal from "../components/SplitOrderModal";
@@ -315,6 +317,7 @@ export default function Orders() {
   }
 
   const loadOrders = useCallback(() => {
+    invalidateWarehouseStock();
     setLoading(true);
     return ordersApi
       .list()
@@ -548,9 +551,11 @@ export default function Orders() {
               dataIndex: "sku",
               render: (sku, line) => (
                 <>
-                  <Link to={`/products/${encodeURIComponent(sku)}`} onClick={(e) => e.stopPropagation()}>
-                    {sku}
-                  </Link>
+                  <StockPopover sku={sku} skus={order.lines.map((l) => l.sku)}>
+                    <Link to={`/products/${encodeURIComponent(sku)}`} onClick={(e) => e.stopPropagation()}>
+                      {sku}
+                    </Link>
+                  </StockPopover>
                   {line.shadowOf && <Tag color="purple" style={{ marginLeft: 6 }}>shadow of {line.shadowOf}</Tag>}
                 </>
               ),
@@ -661,7 +666,7 @@ export default function Orders() {
                   <Button
                     icon={<EditOutlined />}
                     type="text"
-                    onClick={() => setEditingLine({ orderId: order.id, line })}
+                    onClick={() => setEditingLine({ orderId: order.id, orderStatus: order.status, line })}
                   />
                   {order.status !== "SHIPPED" && order.status !== "CANCELLED" && (
                     <Popconfirm
@@ -972,6 +977,7 @@ export default function Orders() {
         onClose={() => setEditingLine(null)}
         onUpdated={loadOrders}
         orderId={editingLine?.orderId}
+        orderStatus={editingLine?.orderStatus}
         line={editingLine?.line}
         warehouses={warehouses}
         products={products}

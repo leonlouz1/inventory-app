@@ -2,6 +2,7 @@ import { useEffect, useMemo } from "react";
 import { Modal, Form, Select, InputNumber, DatePicker, message } from "antd";
 import dayjs from "dayjs";
 import { ordersApi } from "../api/inventory";
+import { invalidateWarehouseStock, useWarehouseOptions, useWarehouseStock } from "../utils/warehouseStock";
 
 export default function AddOrderLineModal({ open, onClose, onAdded, orderId, products, warehouses }) {
   const [form] = Form.useForm();
@@ -14,10 +15,10 @@ export default function AddOrderLineModal({ open, onClose, onAdded, orderId, pro
     () => (products || []).map((p) => ({ value: p.sku, label: `${p.sku} — ${p.name}` })),
     [products]
   );
-  const warehouseOptions = useMemo(
-    () => (warehouses || []).map((w) => ({ value: w.id, label: w.name })),
-    [warehouses]
-  );
+  const sku = Form.useWatch("sku", form);
+  const qty = Form.useWatch("quantity", form);
+  const stock = useWarehouseStock(open && sku ? [sku] : []);
+  const warehouseOptions = useWarehouseOptions(warehouses, stock[sku], qty);
 
   async function handleOk() {
     try {
@@ -28,6 +29,7 @@ export default function AddOrderLineModal({ open, onClose, onAdded, orderId, pro
         quantity: values.quantity,
         ship_date: values.shipDate.format("YYYY-MM-DD"),
       });
+      invalidateWarehouseStock();
       message.success("Line added");
       onClose();
       onAdded();
@@ -56,7 +58,7 @@ export default function AddOrderLineModal({ open, onClose, onAdded, orderId, pro
           />
         </Form.Item>
         <Form.Item name="warehouseId" label="Warehouse">
-          <Select allowClear placeholder="Unassigned" options={warehouseOptions} />
+          <Select allowClear placeholder="Unassigned" options={warehouseOptions} optionFilterProp="title" />
         </Form.Item>
         <Form.Item name="quantity" label="Qty" rules={[{ required: true, message: "Required" }]}>
           <InputNumber min={1} style={{ width: "100%" }} />

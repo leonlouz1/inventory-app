@@ -2,10 +2,15 @@ import { useEffect, useMemo } from "react";
 import { Modal, Form, Select, InputNumber, DatePicker, message } from "antd";
 import dayjs from "dayjs";
 import { ordersApi } from "../api/inventory";
+import { invalidateWarehouseStock, lineCountsAt, useWarehouseOptions, useWarehouseStock } from "../utils/warehouseStock";
 
-export default function EditOrderLineModal({ open, onClose, onUpdated, orderId, line, warehouses, products }) {
+export default function EditOrderLineModal({ open, onClose, onUpdated, orderId, orderStatus, line, warehouses, products }) {
   const [form] = Form.useForm();
-  const warehouseOptions = useMemo(() => warehouses.map((w) => ({ value: w.id, label: w.name })), [warehouses]);
+  const sku = Form.useWatch("sku", form);
+  const qty = Form.useWatch("quantity", form);
+  const stock = useWarehouseStock(open && sku ? [sku] : []);
+  const ownLine = sku === line?.sku ? lineCountsAt(line, orderStatus) : null;
+  const warehouseOptions = useWarehouseOptions(warehouses, stock[sku], qty, ownLine);
   const skuOptions = useMemo(
     () => (products || []).map((p) => ({ value: p.sku, label: `${p.sku} — ${p.name}` })),
     [products]
@@ -31,6 +36,7 @@ export default function EditOrderLineModal({ open, onClose, onUpdated, orderId, 
         quantity: values.quantity,
         ship_date: values.shipDate.format("YYYY-MM-DD"),
       });
+      invalidateWarehouseStock();
       message.success(`Line item updated for ${values.sku}`);
       onClose();
       onUpdated();
@@ -58,7 +64,7 @@ export default function EditOrderLineModal({ open, onClose, onUpdated, orderId, 
           />
         </Form.Item>
         <Form.Item name="warehouseId" label="Warehouse">
-          <Select allowClear placeholder="Unassigned" options={warehouseOptions} />
+          <Select allowClear placeholder="Unassigned" options={warehouseOptions} optionFilterProp="title" />
         </Form.Item>
         <Form.Item name="quantity" label="Qty" rules={[{ required: true, message: "Required" }]}>
           <InputNumber min={1} style={{ width: "100%" }} />

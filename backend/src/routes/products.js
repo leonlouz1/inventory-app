@@ -327,6 +327,61 @@ router.post(
   })
 );
 
+// POST /api/products/warehouse-stock — { skus: [...] }: for each SKU, stock in
+// every warehouse (on hand, on open orders, available) plus incoming and
+// on-hold restocks. Counted the same way as the product page: open orders are
+// Confirmed/Routed/Allocated lines, incoming leaves out Draft, On Hold and
+// Received restocks. One request covers a whole order's SKUs.
+router.post(
+  "/warehouse-stock",
+  asyncHandler(async (req, res) => {
+    if (req.role === "designer") return res.status(403).json({ message: "Not allowed" });
+    const skus = [...new Set((Array.isArray(req.body.skus) ? req.body.skus : []).map(String))].slice(0, 1000);
+    if (!skus.length) return res.json({});
+    const [products, warehouses] = await Promise.all([
+      prisma.product.findMany({ where: { sku: { in: skus } }, select: { id: true, sku: true, stock: true } }),
+      prisma.warehouse.findMany({ orderBy: { id: "asc" } }),
+    ]);
+    const productIds = products.map((p) => p.id);
+    const [committedRows, restocks] = await Promise.all([
+      prisma.orderLine.groupBy({
+        by: ["productId", "warehouseId"],
+        where: { productId: { in: productIds }, order: { status: { in: PENDING_STATUSES } } },
+        _sum: { quantity: true },
+      }),
+      prisma.restock.findMany({
+        where: { productId: { in: productIds }, status: { notIn: ["DRAFT", "RECEIVED"] } },
+        select: { productId: true, quantity: true, expectedDate: true, status: true, warehouse: { select: { name: true } } },
+        orderBy: { expectedDate: "asc" },
+      }),
+    ]);
+    const committed = new Map(committedRows.map((r) => [`${r.productId}:${r.warehouseId ?? "none"}`, r._sum.quantity ?? 0]));
+
+    const out = {};
+    for (const p of products) {
+      const rows = warehouses.map((w) => {
+        const onHand = p.stock.find((s) => s.warehouseId === w.id)?.onHand ?? 0;
+        const onOrders = committed.get(`${p.id}:${w.id}`) ?? 0;
+        return { id: w.id, name: w.name, onHand, committed: onOrders, available: onHand - onOrders };
+      });
+      const restockView = (r) => ({
+        quantity: r.quantity,
+        expectedDate: r.expectedDate.toISOString().slice(0, 10),
+        status: r.status,
+        warehouseName: r.warehouse?.name ?? null,
+      });
+      const mine = restocks.filter((r) => r.productId === p.id);
+      out[p.sku] = {
+        warehouses: rows,
+        unassignedCommitted: committed.get(`${p.id}:none`) ?? 0,
+        incoming: mine.filter((r) => !NOT_INCOMING_RESTOCK_STATUSES.includes(r.status)).map(restockView),
+        onHold: mine.filter((r) => r.status === "ON_HOLD").map(restockView),
+      };
+    }
+    res.json(out);
+  })
+);
+
 // GET /api/products/by-sku/:sku — a product's page: its id plus open orders,
 // recent shipments and restocks for that SKU (designers just get the id)
 router.get(

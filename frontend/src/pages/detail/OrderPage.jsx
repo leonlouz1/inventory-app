@@ -21,6 +21,8 @@ import EmailOrderModal from "../../components/EmailOrderModal";
 import EditOrderLineModal from "../../components/EditOrderLineModal";
 import AddOrderLineModal from "../../components/AddOrderLineModal";
 import SplitOrderModal from "../../components/SplitOrderModal";
+import { StockPopover } from "../../components/WarehouseStock";
+import { invalidateWarehouseStock, useWarehouseStock } from "../../utils/warehouseStock";
 
 // One order on its own page: /orders/:id
 export default function OrderPage() {
@@ -40,7 +42,7 @@ export default function OrderPage() {
 
   const load = useCallback(
     () => Promise.all([ordersApi.get(id), ordersApi.history(id)])
-      .then(([o, h]) => { setOrder(o); setHistory(h); })
+      .then(([o, h]) => { invalidateWarehouseStock(); setOrder(o); setHistory(h); })
       .catch((err) => setError(err.message)),
     [id]
   );
@@ -49,6 +51,9 @@ export default function OrderPage() {
     load();
     Promise.all([productsApi.list(), warehousesApi.list()]).then(([p, w]) => { setProducts(p); setWarehouses(w); });
   }, [load]);
+
+  // Stock per warehouse for every SKU on the order, in one request
+  const stockBySku = useWarehouseStock(order?.lines.map((l) => l.sku), order);
 
   async function changeStatus(newStatus, shippedAt) {
     try {
@@ -124,7 +129,9 @@ export default function OrderPage() {
       dataIndex: "sku",
       render: (sku, line) => (
         <>
-          <Link to={`/products/${encodeURIComponent(sku)}`}>{sku}</Link>
+          <StockPopover sku={sku} stock={sku in stockBySku ? stockBySku[sku] : undefined} skus={order.lines.map((l) => l.sku)}>
+            <Link to={`/products/${encodeURIComponent(sku)}`}>{sku}</Link>
+          </StockPopover>
           {line.shadowOf && <Tag color="purple" style={{ marginLeft: 6 }}>shadow of {line.shadowOf}</Tag>}
         </>
       ),
@@ -304,6 +311,7 @@ export default function OrderPage() {
         onClose={() => setEditingLine(null)}
         onUpdated={load}
         orderId={order.id}
+        orderStatus={order.status}
         line={editingLine}
         warehouses={warehouses}
         products={products}

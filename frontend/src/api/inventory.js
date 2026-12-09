@@ -14,6 +14,7 @@ export const productsApi = {
   recentActivity: (days) => apiClient.get(`/products/recent-activity?days=${days}`),
   bulkUpdate: (updates) => apiClient.post("/products/bulk-update", { updates }),
   bySku: (sku) => apiClient.get(`/products/by-sku/${encodeURIComponent(sku)}`),
+  warehouseStock: (skus) => apiClient.post("/products/warehouse-stock", { skus }),
   setShadowParent: (id, parentId) => apiClient.put(`/products/${id}/shadow-parent`, { parentId }),
   setShadows: (id, shadowIds) => apiClient.put(`/products/${id}/shadows`, { shadowIds }),
   aisles: (id) => apiClient.get(`/products/${id}/aisles`),
