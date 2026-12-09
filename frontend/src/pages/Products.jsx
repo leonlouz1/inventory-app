@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Table, Button, Spin, Alert, Typography, Space, Popconfirm, message, Tooltip, Input, Modal, Radio, Select, Tag, Checkbox } from "antd";
-import { PlusOutlined, EditOutlined, UploadOutlined, DeleteOutlined, DownloadOutlined, SwapOutlined } from "@ant-design/icons";
+import { PlusOutlined, EditOutlined, UploadOutlined, DeleteOutlined, DownloadOutlined, SwapOutlined, PictureOutlined } from "@ant-design/icons";
 import Papa from "papaparse";
 import { productsApi, warehousesApi } from "../api/inventory";
 import { authHeaders } from "../api/client";
@@ -12,6 +12,7 @@ import { NewProductModal } from "../components/ProductModals";
 import ProductWindow from "../components/ProductWindow";
 import BulkImportProductsModal from "../components/BulkImportProductsModal";
 import BulkEditProductsModal from "../components/BulkEditProductsModal";
+import BulkPhotoUploadModal from "../components/BulkPhotoUploadModal";
 import WarehouseTransferModal from "../components/WarehouseTransferModal";
 import { PRODUCT_CATEGORIES } from "../constants/categories";
 import { PRODUCT_BRANDS } from "../constants/brands";
@@ -37,6 +38,7 @@ export default function Products() {
   const [addOpen, setAddOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [bulkEditOpen, setBulkEditOpen] = useState(false);
+  const [photosOpen, setPhotosOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState(null);
   const [search, setSearch] = useState("");
@@ -425,6 +427,9 @@ export default function Products() {
           <Button icon={<EditOutlined />} onClick={() => setBulkEditOpen(true)}>
             Bulk edit
           </Button>
+          <Button icon={<PictureOutlined />} onClick={() => setPhotosOpen(true)}>
+            Bulk upload photos
+          </Button>
           <Button type="primary" icon={<PlusOutlined />} onClick={() => setAddOpen(true)}>
             Add Product
           </Button>
@@ -500,6 +505,7 @@ export default function Products() {
       )}
 
       <BulkEditProductsModal open={bulkEditOpen} onClose={() => setBulkEditOpen(false)} onUpdated={loadProducts} />
+      {photosOpen && <BulkPhotoUploadModal onClose={() => setPhotosOpen(false)} onDone={loadProducts} />}
 
       <BulkImportProductsModal
         open={importOpen}

@@ -21,6 +21,15 @@
       ],
       "cwd": "backend",
       "port": 4000
+    },
+    {
+      "name": "backend-steady",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "src/index.js"
+      ],
+      "cwd": "backend",
+      "port": 4000
     }
   ]
 }
