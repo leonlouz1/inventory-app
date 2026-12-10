@@ -465,6 +465,8 @@ async function runStartupMigrations() {
     CONSTRAINT "order_line_picks_pkey" PRIMARY KEY ("id")
 )`);
     await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "order_line_picks_order_line_id_idx" ON "order_line_picks"("order_line_id")`);
+    // Per-SKU ATS on linesheet lines (sent over from the ATS linesheet)
+    await prisma.$executeRawUnsafe(`ALTER TABLE "linesheet_items" ADD COLUMN IF NOT EXISTS "ats" JSONB`);
     await seedProductFields(prisma);
     await seedStorageHangers(prisma);
     if (!hadUpcGroups) await groupExistingUpcNumbers(prisma);
