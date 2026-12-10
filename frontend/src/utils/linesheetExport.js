@@ -1,9 +1,11 @@
 // Linesheet export in the buyer-facing layout:
-//   Image | SKU | UPC | COLOR | BRAND | CT | PRICE | QTY
+//   Image | SKU | UPC | COLOR | BRAND | CT | PRICE | [ATS | ATS <date> ...] | QTY
+// The ATS columns are there for sheets with per-SKU ATS; QTY is then left out
+// unless some block has one.
 // One block per product family: its image spans the block's rows, and a blank
 // row separates blocks. No costs or margins are included.
 
-const COLUMNS = [
+const BASE_COLUMNS = [
   { header: "Image", width: 40 },
   { header: "SKU", width: 10 },
   { header: "UPC", width: 17 },
@@ -11,8 +13,8 @@ const COLUMNS = [
   { header: "BRAND", width: 18 },
   { header: "CT", width: 7 },
   { header: "PRICE", width: 11 },
-  { header: "QTY", width: 10 },
 ];
+const QTY_WIDTH = 10;
 const ROW_HEIGHT = 42; // points, like the original sheet
 // A block is at least this tall so a one- or two-SKU block still gets a
 // readable picture (rows stretch to fill it)
@@ -40,9 +42,16 @@ export async function loadImage(url) {
   }
 }
 
-// blocks: [{ imageUrl, items: [{ sku, upc, color, brand, ct, price, qty }] }]
+// blocks: [{ imageUrl, items: [{ sku, upc, color, brand, ct, price, qty, ats }] }]
+// atsHeaders: e.g. ["ATS", "ATS\n1/15/27"]; each item's ats is a matching list of numbers
 // Returns how many block images couldn't be included.
-export async function exportLinesheet(name, blocks) {
+export async function exportLinesheet(name, blocks, atsHeaders = []) {
+  const hasQty = !atsHeaders.length || blocks.some((b) => b.items.some((i) => i.qty != null));
+  const COLUMNS = [
+    ...BASE_COLUMNS,
+    ...atsHeaders.map((header) => ({ header, width: QTY_WIDTH })),
+    ...(hasQty ? [{ header: "QTY", width: QTY_WIDTH }] : []),
+  ];
   const { default: ExcelJS } = await import("exceljs");
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet((name || "Linesheet").slice(0, 31).replace(/[:\\/?*[\]]/g, "-"), {
@@ -53,8 +62,8 @@ export async function exportLinesheet(name, blocks) {
 
   const header = ws.addRow(COLUMNS.map((c) => c.header));
   header.font = { name: "Arial", size: 11, bold: true };
-  header.alignment = { horizontal: "center", vertical: "middle" };
-  header.height = 16;
+  header.height = atsHeaders.length > 1 ? 30 : 16;
+  header.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
 
   let missingImages = 0;
   for (let b = 0; b < blocks.length; b++) {
@@ -64,12 +73,16 @@ export async function exportLinesheet(name, blocks) {
     for (const item of block.items) {
       // Number-only SKUs and pack counts go in as numbers (no "stored as text" flags)
       const asNumber = (v) => (v != null && /^\d+$/.test(String(v)) ? Number(v) : v ?? "");
-      const row = ws.addRow([null, asNumber(item.sku), item.upc || "", (item.color || "").toUpperCase(), item.brand || "", asNumber(item.ct), item.price ?? null, item.qty ?? null]);
+      const row = ws.addRow([
+        null, asNumber(item.sku), item.upc || "", (item.color || "").toUpperCase(), item.brand || "", asNumber(item.ct), item.price ?? null,
+        ...atsHeaders.map((_, k) => item.ats?.[k] ?? 0),
+        ...(hasQty ? [item.qty ?? null] : []),
+      ]);
       row.height = rowHeight;
       row.font = { name: "Arial", size: 11 };
       row.alignment = { vertical: "middle", horizontal: "center" };
       row.getCell(7).numFmt = MONEY;
-      row.getCell(8).numFmt = "#,##0";
+      for (let c = 8; c <= COLUMNS.length; c++) row.getCell(c).numFmt = "#,##0";
     }
     const lastRow = ws.rowCount;
     if (lastRow > firstRow) ws.mergeCells(firstRow, 1, lastRow, 1);

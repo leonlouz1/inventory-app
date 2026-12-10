@@ -627,6 +627,9 @@ model LinesheetItem {
   price       Decimal? @db.Decimal(10, 2)
   qty         Int?
   originId    Int?     @map("origin_id")
+  // Per-SKU available to sell, copied from the ATS linesheet and editable:
+  // { now: number, byDate: { "YYYY-MM-DD": number } }
+  ats         Json?
 
   linesheet Linesheet @relation(fields: [linesheetId], references: [id], onDelete: Cascade)
   product   Product   @relation(fields: [productId], references: [id], onDelete: Cascade)

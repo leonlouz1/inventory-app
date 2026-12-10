@@ -24,14 +24,14 @@ const FONT = { name: "Arial", size: 13 };
 const BORDER = { top: { style: "thin" }, left: { style: "thin" }, bottom: { style: "thin" }, right: { style: "thin" } };
 const MONEY = '_("$"* #,##0.00_);_("$"* (#,##0.00);_("$"* "-"??_);_(@_)';
 
-function shortDate(iso) {
+export function shortDate(iso) {
   const [y, m, d] = iso.split("-").map(Number);
   return `${m}/${d}/${String(y).slice(2)}`;
 }
 
 // What each SKU can sell now, and per incoming date. Open orders beyond stock on
 // hand (negative ATS) eat into the earliest incoming restocks first.
-function atsBreakdown(p) {
+export function atsBreakdown(p) {
   const now = Math.max(0, p.availableToSell ?? 0);
   let shortfall = Math.max(0, -(p.availableToSell ?? 0));
   const byDate = {};

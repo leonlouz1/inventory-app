@@ -5,13 +5,14 @@ import {
   Upload, message,
 } from "antd";
 import {
-  ArrowDownOutlined, ArrowLeftOutlined, ArrowUpOutlined, DeleteOutlined, FileExcelOutlined, PictureOutlined, PlusOutlined, SaveOutlined,
+  ArrowDownOutlined, ArrowLeftOutlined, ArrowUpOutlined, DeleteOutlined, FileExcelOutlined, PictureOutlined, PlusOutlined, ReloadOutlined, SaveOutlined,
 } from "@ant-design/icons";
 import { costsApi, linesheetsApi, productsApi } from "../../api/inventory";
 import { margin, sourcingCost, usd, TARGET_MARGIN } from "../../utils/landedCost";
 import { exportLinesheet } from "../../utils/linesheetExport";
 import { uploadProductImage } from "../../utils/imageUpload";
 import MarginTag from "../../components/MarginTag";
+import { atsBreakdown, shortDate } from "../../utils/atsLinesheet";
 
 // Travel numbers are BB SS C (brand, style, color): two numbers with different
 // styles are different products, even when they share a UPC group
@@ -48,6 +49,7 @@ export default function LinesheetPage() {
   const [exporting, setExporting] = useState(false);
   const [adding, setAdding] = useState([]);
   const [selected, setSelected] = useState([]); // keys of SKUs ticked to move
+  const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -148,6 +150,42 @@ export default function LinesheetPage() {
     setAdding([]);
   }
 
+  // Per-SKU ATS (sheets sent over from the ATS linesheet): "ATS" now, then one
+  // column per incoming date found on any line
+  const hasAts = items.some((i) => i.ats);
+  const atsDates = useMemo(
+    () => [...new Set(items.flatMap((i) => Object.keys(i.ats?.byDate || {})))].sort(),
+    [items]
+  );
+  const atsValue = (i, date) => (date ? i.ats?.byDate?.[date] : i.ats?.now) ?? 0;
+  function setAts(key, date, value) {
+    const v = Math.max(0, Math.round(value ?? 0));
+    change((prev) => prev.map((i) => {
+      if (i.key !== key) return i;
+      const ats = { now: i.ats?.now ?? 0, byDate: { ...(i.ats?.byDate || {}) } };
+      if (date) ats.byDate[date] = v; else ats.now = v;
+      return { ...i, ats };
+    }));
+  }
+  // Replace every line's ATS with today's numbers (same as the ATS linesheet)
+  async function refreshAts() {
+    setRefreshing(true);
+    try {
+      const latest = new Map((await productsApi.list()).map((p) => [p.id, p]));
+      change((prev) => prev.map((i) => {
+        const p = latest.get(i.productId);
+        if (!p) return i;
+        const { now, byDate } = atsBreakdown(p);
+        return { ...i, ats: { now, byDate: Object.fromEntries(Object.entries(byDate).filter(([, q]) => q > 0)) } };
+      }));
+      message.success("ATS updated to today's numbers. Save to keep it.");
+    } catch (err) {
+      message.error(`Couldn't refresh ATS: ${err.message}`);
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
   const updateItem = (key, patch) => change((prev) => prev.map((i) => (i.key === key ? { ...i, ...patch } : i)));
   const updateBlock = (block, patch) => change((prev) => prev.map((i) => (i.block === block ? { ...i, ...patch } : i)));
   const removeBlock = (block) => change((prev) => prev.filter((i) => i.block !== block));
@@ -218,9 +256,12 @@ export default function LinesheetPage() {
         imageUrl: b.items.map((i) => productById.get(i.productId)?.imageUrl).find(Boolean) || null,
         items: b.items.map((i) => {
           const p = productById.get(i.productId);
-          return { sku: p?.sku, upc: p?.upc, color: p?.color, brand: p?.brand, ct: p?.packSize, price: i.price, qty: i.qty };
+          return {
+            sku: p?.sku, upc: p?.upc, color: p?.color, brand: p?.brand, ct: p?.packSize, price: i.price, qty: i.qty,
+            ats: hasAts ? [atsValue(i, null), ...atsDates.map((d) => atsValue(i, d))] : null,
+          };
         }),
-      })));
+      })), hasAts ? ["ATS", ...atsDates.map((d) => `ATS\n${shortDate(d)}`)] : []);
       if (missing) message.warning(`${missing} image${missing === 1 ? "" : "s"} couldn't be loaded and were left out`);
     } catch (err) {
       message.error(`Couldn't export: ${err.message}`);
@@ -252,6 +293,11 @@ export default function LinesheetPage() {
         </Space>
         <Space wrap>
           {dirty && <Tag color="orange">Unsaved changes</Tag>}
+          {hasAts && (
+            <Popconfirm title="Replace every SKU's ATS with today's numbers?" description="Any ATS you typed in will be overwritten." okText="Refresh" onConfirm={refreshAts}>
+              <Button icon={<ReloadOutlined />} loading={refreshing}>Refresh ATS</Button>
+            </Popconfirm>
+          )}
           <Button icon={<SaveOutlined />} type={dirty ? "primary" : "default"} loading={saving} onClick={save}>Save</Button>
           <Button icon={<FileExcelOutlined />} loading={exporting} disabled={!items.length} onClick={doExport}>Export Excel</Button>
         </Space>
@@ -279,7 +325,7 @@ export default function LinesheetPage() {
           </span>
         </Space>
         <Typography.Paragraph type="secondary" style={{ margin: "8px 0 0", fontSize: 12 }}>
-          Cost and margin are only shown to you. The exported Excel has Image, SKU, UPC, Color, Brand, CT, Price and QTY.
+          Cost and margin are only shown to you. The exported Excel has Image, SKU, UPC, Color, Brand, CT, Price{hasAts ? ", ATS per SKU (now and each incoming date)" : ""} and QTY{hasAts ? " (left out when no block has one)" : ""}.
         </Typography.Paragraph>
       </Card>
 
@@ -362,6 +408,11 @@ export default function LinesheetPage() {
                 <div style={{ marginTop: 10, textAlign: "left" }}>
                   <div style={{ fontSize: 12, color: "#8c8c8c" }}>QTY (whole block)</div>
                   <InputNumber min={0} precision={0} value={blockQty} onChange={(v) => updateBlock(b.block, { qty: v })} style={{ width: 130 }} />
+                  {hasAts && (
+                    <div style={{ fontSize: 12, color: "#8c8c8c", marginTop: 4 }}>
+                      ATS now: {b.items.reduce((s, i) => s + atsValue(i, null), 0).toLocaleString()}
+                    </div>
+                  )}
                   {units && (
                     <Button size="small" type="link" style={{ padding: 0 }} onClick={() => updateBlock(b.block, { qty: units })}>
                       Fill units/container ({units})
@@ -443,6 +494,13 @@ export default function LinesheetPage() {
                         );
                       },
                     },
+                    ...(hasAts ? [null, ...atsDates].map((d) => ({
+                      title: d ? <span style={{ whiteSpace: "nowrap" }}>ATS {shortDate(d)}</span> : "ATS",
+                      key: `ats-${d || "now"}`,
+                      render: (_, i) => (
+                        <InputNumber size="small" min={0} precision={0} value={atsValue(i, d)} onChange={(v) => setAts(i.key, d, v)} style={{ width: 84 }} />
+                      ),
+                    })) : []),
                     { title: "Landed", key: "cost", align: "right", render: (_, i) => usd(lineCost(i)?.cost, 3) },
                     { title: "Margin", key: "margin", render: (_, i) => <MarginTag value={margin(i.price, lineCost(i)?.cost)} /> },
                     {

@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { Table, Button, Spin, Alert, Typography, Space, Popconfirm, message, Tooltip, Input, Modal, Radio, Select, Tag, Checkbox } from "antd";
 import { PlusOutlined, EditOutlined, UploadOutlined, DeleteOutlined, DownloadOutlined, SwapOutlined, PictureOutlined } from "@ant-design/icons";
 import Papa from "papaparse";
-import { productsApi, warehousesApi } from "../api/inventory";
+import { productsApi, warehousesApi, linesheetsApi } from "../api/inventory";
 import { authHeaders } from "../api/client";
 import { useRole } from "../hooks/useRole";
 import { downloadInventoryReport } from "../utils/inventoryReport";
-import { downloadAtsLinesheet, atsLinesheetBlocks } from "../utils/atsLinesheet";
+import { downloadAtsLinesheet, atsLinesheetBlocks, shortDate } from "../utils/atsLinesheet";
 import { NewProductModal } from "../components/ProductModals";
 import ProductWindow from "../components/ProductWindow";
 import BulkImportProductsModal from "../components/BulkImportProductsModal";
@@ -31,6 +31,7 @@ function downloadCsv(filename, csvText) {
 
 export default function Products() {
   const { isDesigner } = useRole();
+  const navigate = useNavigate();
   const [products, setProducts] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -62,6 +63,7 @@ export default function Products() {
   const [linesheetCategories, setLinesheetCategories] = useState([]);
   const [linesheetBrands, setLinesheetBrands] = useState([]);
   const [linesheetExporting, setLinesheetExporting] = useState(false);
+  const [linesheetSending, setLinesheetSending] = useState(false);
   // "ats" = ATS Linesheet, "catalog" = Catalog Export (all SKUs, one row each)
   const [linesheetMode, setLinesheetMode] = useState("ats");
   const [inventoryReportActiveOnly, setInventoryReportActiveOnly] = useState(false);
@@ -212,6 +214,39 @@ export default function Products() {
       message.error(`Couldn't build the linesheet: ${err.message}`);
     } finally {
       setLinesheetExporting(false);
+    }
+  }
+
+  // Copy the ATS linesheet into a saved linesheet (same style blocks, each
+  // SKU's ATS now and per incoming date) so it can be edited and priced there.
+  // A snapshot: it doesn't change when stock does.
+  async function handleSendToLinesheets() {
+    const picked = linesheetInCategories.filter((p) => !linesheetBrands.length || linesheetBrands.includes(p.brand ?? null));
+    const blocks = atsLinesheetBlocks(picked);
+    if (!blocks.length) {
+      message.warning("Nothing available to sell or on its way in that selection");
+      return;
+    }
+    setLinesheetSending(true);
+    try {
+      const title = linesheetBrands.length === 1 && linesheetBrands[0] ? `${linesheetBrands[0]} ` : "";
+      const today = new Date();
+      const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+      const sheet = await linesheetsApi.create({
+        name: `${title}ATS ${shortDate(iso)}`,
+        items: blocks.flatMap((items, block) => items.map((p) => ({
+          productId: p.id,
+          block,
+          price: p.wholesalePrice ?? null,
+          ats: { now: p.ats.now, byDate: Object.fromEntries(Object.entries(p.ats.byDate).filter(([, q]) => q > 0)) },
+        }))),
+      });
+      setLinesheetOpen(false);
+      navigate(`/linesheets/${sheet.id}`);
+    } catch (err) {
+      message.error(`Couldn't send to Linesheets: ${err.message}`);
+    } finally {
+      setLinesheetSending(false);
     }
   }
 
@@ -529,6 +564,17 @@ export default function Products() {
         okText="Download"
         onOk={handleLinesheetDownload}
         okButtonProps={{ loading: linesheetExporting }}
+        footer={(_, { OkBtn, CancelBtn }) => (
+          <>
+            <CancelBtn />
+            {linesheetMode === "ats" && (
+              <Tooltip title="Make an editable copy in Linesheets, with each SKU's ATS">
+                <Button loading={linesheetSending} onClick={handleSendToLinesheets}>Send to Linesheets</Button>
+              </Tooltip>
+            )}
+            <OkBtn />
+          </>
+        )}
         destroyOnHidden
         width={420}
       >
