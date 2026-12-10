@@ -163,6 +163,85 @@ router.post(
   })
 );
 
+// POST /api/warehouses/transfer-bulk — move many SKUs from one warehouse to
+// another in one go. Body: { fromWarehouseId, toWarehouseId, items: [{ sku, quantity }] }
+// All or nothing: if any line is short, nothing moves.
+router.post(
+  "/transfer-bulk",
+  asyncHandler(async (req, res) => {
+    const fromWarehouseId = Number(req.body.fromWarehouseId);
+    const toWarehouseId = Number(req.body.toWarehouseId);
+    const items = Array.isArray(req.body.items) ? req.body.items : [];
+
+    if (!fromWarehouseId || !toWarehouseId) {
+      return res.status(400).json({ message: "Pick a from and a to warehouse" });
+    }
+    if (fromWarehouseId === toWarehouseId) {
+      return res.status(400).json({ message: "Source and destination warehouses must be different" });
+    }
+
+    // Combine repeated SKUs, drop zero lines
+    const qtyBySku = new Map();
+    for (const it of items) {
+      const sku = String(it.sku ?? "").trim().toUpperCase();
+      const qty = Math.round(Number(it.quantity));
+      if (!sku || !Number.isFinite(qty) || qty <= 0) continue;
+      qtyBySku.set(sku, (qtyBySku.get(sku) ?? 0) + qty);
+    }
+    if (!qtyBySku.size) return res.status(400).json({ message: "Nothing to transfer" });
+
+    const [fromWh, toWh] = await Promise.all([
+      prisma.warehouse.findUnique({ where: { id: fromWarehouseId } }),
+      prisma.warehouse.findUnique({ where: { id: toWarehouseId } }),
+    ]);
+    if (!fromWh || !toWh) return res.status(404).json({ message: "Warehouse not found" });
+
+    const skus = [...qtyBySku.keys()];
+    const products = await prisma.product.findMany({
+      where: { sku: { in: skus } },
+      include: { stock: { where: { warehouseId: fromWarehouseId } } },
+    });
+    const productBySku = new Map(products.map((p) => [p.sku, p]));
+    const unknown = skus.filter((s) => !productBySku.has(s));
+    if (unknown.length) return res.status(400).json({ message: `Unknown SKUs: ${unknown.join(", ")}` });
+
+    const short = skus
+      .map((s) => ({ sku: s, want: qtyBySku.get(s), have: productBySku.get(s).stock[0]?.onHand ?? 0 }))
+      .filter((x) => x.want > x.have);
+    if (short.length) {
+      return res.status(409).json({
+        message: `Not enough stock in ${fromWh.name}: ` + short.map((x) => `${x.sku} (has ${x.have}, moving ${x.want})`).join(", "),
+      });
+    }
+
+    let units = 0;
+    try {
+      await prisma.$transaction(async (tx) => {
+        for (const sku of skus) {
+          const product = productBySku.get(sku);
+          const quantity = qtyBySku.get(sku);
+          const left = await changeStock(tx, {
+            productId: product.id, warehouseId: fromWarehouseId, change: -quantity,
+            reason: "TRANSFER_OUT", note: `Transferred to ${toWh.name}`, by: req.userName,
+          });
+          // Re-check inside the transaction in case stock changed since we looked
+          if (left < 0) throw Object.assign(new Error(`Not enough ${sku} in ${fromWh.name}`), { status: 409 });
+          await changeStock(tx, {
+            productId: product.id, warehouseId: toWarehouseId, change: quantity,
+            reason: "TRANSFER_IN", note: `Transferred from ${fromWh.name}`, by: req.userName,
+          });
+          units += quantity;
+        }
+      }, { timeout: 120000 });
+    } catch (err) {
+      if (err.status === 409) return res.status(409).json({ message: err.message });
+      throw err;
+    }
+
+    res.json({ skus: skus.length, units, message: `Moved ${units} units across ${skus.length} SKUs from ${fromWh.name} to ${toWh.name}` });
+  })
+);
+
 // GET /api/warehouses/:id/contents — every aisle with the products in it, and
 // what's Unassigned (on hand but not in an aisle). "picked" = units already
 // picked for open orders.
